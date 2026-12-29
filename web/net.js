@@ -101,6 +101,7 @@ function keep(key, ttl, fn){                        // una richiesta alla volta,
   const c = mem[key] ||= {at: 0, tried: 0};
   if (c.val !== undefined && Date.now() - c.at < ttl) return c.val;
   if (c.val !== undefined && Date.now() - c.tried < 10000) return c.val;
+  if (key === 'sonde' && Date.now() - c.tried < 9e5) throw new Error('fonte a riposo');   // SondeHub chiede poche richieste
   return c.busy ||= (async () => {
     c.tried = Date.now();
     try{ c.val = await fn(c.val); c.at = Date.now(); net.direct[key] = {ok: c.at}; }
@@ -183,7 +184,7 @@ const SRC = {
         model:s.subtype||s.type, manufacturer:s.manufacturer, freq:s.frequency, batt:s.batt, uploader:s.uploader_callsign, sats:s.sats}; });
   },
 };
-const LAYER = {ship:[['ais',30e3],['no',20e3],['bos',15e3]], train:[['fi',15e3],['us',30e3],['no',20e3],['bos',15e3]], transit:[['no',20e3],['bos',15e3]], balloon:[['sonde',90e3]]};
+const LAYER = {ship:[['ais',30e3],['no',20e3],['bos',15e3]], train:[['fi',15e3],['us',30e3],['no',20e3],['bos',15e3]], transit:[['no',20e3],['bos',15e3]], balloon:[['sonde',36e5]]};
 const recs = new Map();
 async function layer(kind){
   const got = await Promise.allSettled(LAYER[kind].map(([k,ttl]) => keep(k, ttl, SRC[k])));

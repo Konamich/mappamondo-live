@@ -43,7 +43,7 @@ const KINDS = {
 };
 const filt = {};
 for (const k in KINDS){ filt[k] = {on:true, subs:{}}; for (const s in KINDS[k].subs) filt[k].subs[s] = true; }
-filt.air.subs.terra = false; filt.sat.subs.starlink = false; filt.airport.subs.medi = false;
+filt.air.subs.terra = false; filt.sat.subs.starlink = false; filt.airport.subs.medi = false; filt.balloon.on = false;
 Object.assign(filt.wx.subs, {precip:false, temp:false, vento:false});
 filt.quake.subs.deboli = false; filt.event.subs.ghiaccio = false; filt.event.subs.altro = false;
 try { const saved = JSON.parse(localStorage.getItem('globe-filters')||'null');
@@ -346,7 +346,7 @@ async function pollAirx(){ if (!filt.air.on) return; try{ ingestAdsb(await api('
 every(60000, pollAirx);
 every(15000, () => pollLayer('train')); every(30000, () => pollLayer('ship'));
 let transitAt = 0;   // bus e tram: spesso solo da vicino, da lontano sono puntini
-every(5000, async () => { const wait = camera.position.length() < 1.7 ? 10000 : 60000; if (Date.now() - transitAt < wait) return; transitAt = Date.now(); await pollLayer('transit'); }); every(30000, () => pollLayer('balloon'));
+every(5000, async () => { const wait = camera.position.length() < 1.7 ? 10000 : 60000; if (Date.now() - transitAt < wait) return; transitAt = Date.now(); await pollLayer('transit'); }); pollLayer('balloon');   // SondeHub: una lettura quando serve, mai a ripetizione
 
 // ---- satelliti (TLE CelesTrak + SGP4 nel browser)
 const satLoaded = {};

@@ -546,6 +546,8 @@ def compact(recs, kind):
 
 def layer(kind, near=None):
     """Tutti i mezzi di un tipo; near=(lat, lon, gradi) limita alla zona inquadrata."""
+    if kind == "balloon" and "sondehub" in SOURCES:
+        SOURCES["sondehub"].ensure()
     recs = []
     for s in SOURCES.values():
         recs.extend(s.snapshot())

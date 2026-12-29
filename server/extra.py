@@ -579,8 +579,27 @@ class ItalyTrains(Source):
 
 # ---------------------------------------------------------------- Radiosonde (SondeHub)
 class SondeHub(Source):
+    """SondeHub è mantenuto da volontari e chiede di non essere interrogato di continuo:
+    si legge solo quando qualcuno accende lo strato, al massimo una volta all'ora."""
     name = "SondeHub (palloni sonda)"
-    interval = 30
+    tried = 0
+
+    def loop(self):
+        while True:
+            time.sleep(3600)
+
+    def ensure(self):
+        with self.lock:
+            if time.time() - self.tried < 3600:
+                return
+            self.tried = time.time()
+        try:
+            recs = self.fetch()
+            with self.lock:
+                self.records = recs
+            self.ok_at, self.error = time.time(), None
+        except Exception as e:
+            self.error = str(e)[:200]
 
     def fetch(self):
         d = ground.getjson("https://api.v2.sondehub.org/sondes?duration=2h", timeout=90)
