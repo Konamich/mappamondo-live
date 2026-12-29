@@ -1,1 +1,4 @@
-{ "server": "https://mappamondo-live.onrender.com" }
+{
+ "server": "https://mappamondo-live.onrender.com",
+ "site": "https://konamich.github.io/mappamondo-live/"
+}

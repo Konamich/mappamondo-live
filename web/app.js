@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { api, net, every, wake, imgUrls, setServer, probe, seaView, seaItems } from './net.js';
+import { api, net, every, wake, imgUrls, setServer, probe, seaView, seaItems, seaShip } from './net.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
@@ -1089,7 +1089,7 @@ function header(o, title, subtitle, extraBadges=''){
 const cell = (label, val, sub) => `<div><span>${label}</span><b>${val==null||val===''?'—':val}</b>${sub?`<span>${sub}</span>`:''}</div>`;
 function buttons(o, links=''){
   return `<div class="btnrow"><button class="tg" id="bCenter">Centra</button>
-    <button class="tg ${follow?'on':''}" id="bFollow">${follow?'Seguendo…':'Segui'}</button>${links}</div>`;
+    <button class="tg ${follow?'on':''}" id="bFollow">${follow?'Seguendo…':'Segui'}</button>${o.kind !== 'lightning' ? '<button class="tg" id="bShare">Condividi</button>' : ''}${links}</div>`;
 }
 function stopsList(stops){
   if (!stops?.length) return '';
@@ -1319,6 +1319,7 @@ function renderDetail(force){
   const st = $('xStar'); if (st) st.onclick = () => toggleFav(p);
   const sm = $('bSetMe'); if (sm) sm.onclick = () => locateMe(() => renderDetail(true));
   detail.querySelectorAll('tr[data-key]').forEach(tr => tr.onclick = () => { const o = objs.get(tr.dataset.key); if (o){ select(o); flyTo(o.cl, o.co, 1.35); } });
+  if ($('bShare')) $('bShare').onclick = () => share(p);
   $('bCenter').onclick = ()=>flyTo(p.cl, p.co, p.kind==='sat' ? radiusOf(p)+1.2 : (p.kind==='air'?1.35:p.kind==='cyclone'?1.6:1.22));
   $('bFollow').onclick = ()=>{ follow=!follow; if (follow) flyTo(p.cl,p.co, p.kind==='sat' ? radiusOf(p)+1.2 : Math.min(camera.position.length(), p.kind==='air'?1.5:1.22)); renderDetail(true); };
 }
@@ -1877,6 +1878,55 @@ $('p-now').addEventListener('click', e => {
   select(r.o); flyTo(r.o.cl ?? r.o.lat, r.o.co ?? r.o.lon, r.o.kind==='sat' ? radiusOf(r.o)+1.2 : r.o.kind==='air' ? 1.35 : 1.5);
 });
 setInterval(() => { if (!document.hidden) renderNow(); }, 5000);
+
+// ------------------------------------------------------------------ condividi un mezzo: il link apre l'app proprio su quello
+const titleOf = o => o.kind === 'air' ? (o.cs || o.reg || o.id.toUpperCase()) : o.kind === 'airport' ? `${o.iata} ${o.city||''}`.trim() : (o.mission || o.name || o.id);
+async function share(o){
+  const base = /^(localhost|127\.|192\.168\.|10\.)/.test(location.hostname) && net.site ? net.site : location.origin + location.pathname;
+  const r = o.kind === 'air' ? routeOf(o) : null, n = titleOf(o);
+  // nel link c'è solo il mezzo: mai la posizione di chi lo manda
+  const url = base + '#' + new URLSearchParams({k:o.kind, i:o.id, n:n.slice(0,40), p:`${(o.cl ?? o.lat).toFixed(2)},${(o.co ?? o.lon).toFixed(2)}`});
+  const text = `${KINDS[o.kind].icon} ${n}${r ? ` · ${r.o.city || r.o.iata} → ${r.d.city || r.d.iata}` : o.kind === 'train' && o.to && !n.includes(o.to) ? ` → ${o.to}` : ''}: guardalo in diretta`;
+  try{ if (navigator.share){ await navigator.share({title:'Mappamondo Live', text, url}); return; } }catch(e){ if (e.name === 'AbortError') return; }
+  try{ await navigator.clipboard.writeText(`${text}\n${url}`); toast('Link copiato: incollalo dove vuoi.', null, 4000); }
+  catch(e){ toast(`Copia questo link:<br><input readonly value="${esc(url)}" style="width:100%;margin-top:6px" onclick="this.select();event.stopPropagation()">`, null, 20000); }
+}
+let sharedRun = 0;
+async function openShared(){
+  if (!/[#&]k=/.test(location.hash)) return;
+  const h = new URLSearchParams(location.hash.slice(1)), k = h.get('k'), id = h.get('i') || '', name = (h.get('n') || '').slice(0,40), run = ++sharedRun;
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!Object.keys(KINDS).includes(k) || KINDS[k].overlay || !/^[\w.:|-]{1,120}$/.test(id)) return;
+  openPage(null); follow = false;
+  const [la, lo] = (h.get('p') || '').split(',').map(Number);
+  if (Math.abs(la) <= 90 && Math.abs(lo) <= 180) flyTo(la, lo, k === 'air' ? 1.5 : 1.3);
+  if (!filt[k].on){ filt[k].on = true; document.querySelector(`.layer[data-k=${k}]`)?.classList.remove('off'); syncQuick(); }   // solo per ora: le tue scelte salvate non cambiano
+  const wait = document.createElement('div'); wait.className = 'toast'; wait.textContent = `Cerco ${name || 'il mezzo'}…`; $('toasts').appendChild(wait);
+  const t0 = Date.now(), limit = KINDS[k].event || k === 'sat' ? 30000 : 120000; let answered = 0;
+  while (run === sharedRun && Date.now() - t0 < limit){
+    const o = objs.get(k + ':' + id);
+    if (o && (o.lat != null || o.cl != null)){
+      wait.remove(); select(o); flyTo(o.cl ?? o.lat, o.co ?? o.lon, k === 'sat' ? radiusOf(o)+1.2 : k === 'air' ? 1.4 : 1.2);
+      if (KINDS[k].vehicle && k !== 'sat') setTimeout(() => { if (selected === o){ follow = true; renderDetail(true); } }, 1600);
+      return;
+    }
+    try{
+      if (k === 'air'){ const j = await api('/api/live/'+id); ingestAdsb(j); if (!j.ac?.length) answered++; }
+      else if (k === 'ship' && /^\d{9}$/.test(id)){ if (!await seaShip(id)) answered++; ingestItems('ship', seaItems(), true); }
+      else if (k === 'sat'){ if (Date.now() - t0 > 6000) for (const g in KINDS.sat.subs) await loadSats(g); propagateSats(); }
+      else if (EVENT_POLL[k]) await EVENT_POLL[k]();
+      else { await pollLayer(k); if (net.up && !objs.has(k+':'+id)) answered++; }
+    }catch(e){}
+    // il server appena sveglio ci mette un po' a ritrovare i treni italiani
+    if (answered >= (id.startsWith('it') ? 25 : 4)) break;
+    if (!net.up && !['ship','sat'].includes(k) && !KINDS[k].event && Date.now() - t0 > 6000) wait.textContent = `Sveglio il server per trovare ${name || 'il mezzo'}: circa un minuto…`;
+    await new Promise(r => setTimeout(r, 3500));
+  }
+  wait.remove();
+  if (run === sharedRun) toast(`<b>${esc(name || 'Questo mezzo')}</b> non è visibile adesso: ${k === 'air' ? 'forse è già atterrato' : k === 'train' || k === 'transit' ? 'forse ha finito la corsa' : 'forse è fuori copertura'}.`, null, 9000);
+}
+addEventListener('hashchange', openShared);
+setTimeout(openShared, 1200);
 
 // ------------------------------------------------------------------ salute dei dati e installazione
 function ready(){ if (!firstData){ firstData = true; $('loading').style.display = 'none'; } }

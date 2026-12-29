@@ -32,7 +32,7 @@ async function boot(){
   // prima il server scelto a mano, poi quello che ha servito la pagina, poi quello in cloud
   options = [...new Set([mine, '', cfg.server].filter(u => u != null).map(u => u.replace(/\/+$/, '')))];
   if (/\.github\.io$/.test(location.hostname)) options = options.filter(Boolean);
-  net.server = options[0] || ''; net.cloud = !!cfg.server; net.bootAt = Date.now();
+  net.server = options[0] || ''; net.cloud = !!cfg.server; net.site = cfg.site || ''; net.bootAt = Date.now();
   await probe();
 }
 let probing = null;
@@ -338,12 +338,18 @@ export async function seaView(lat, lon, half){
     const j = await http(`https://ais.openwaters.io/v1/vessels?bbox=${box}&max_age=30m&max_age_moving=30m&kind=vessel`, {timeout: 25000});
     sea.box = {lat, lon, h, w}; net.direct.sea = {ok: Date.now()}; net.lastOk = Date.now();
     for (const f of j.features || []){ const p = f.properties, c = f.geometry?.coordinates; if (!c) continue;
-      seaPut(String(p.mmsi), {lat:c[1], lon:c[0], spd:p.sog != null && p.sog < 102 ? p.sog*.514444 : 0, hdg:okH(p.cog) ?? okH(p.heading), t:ts(p.position_at), name:p.name?.trim(),
-        shipType:p.type, imo:p.imo, callsign:p.callsign, dest:cleanDest(p.destination), eta:soon(p.eta), navStat:p.nav_status, draught:p.draught, trueHdg:okH(p.heading) ?? undefined,
-        dims: p.length ? [p.to_bow ?? p.length, p.to_stern ?? 0, p.to_port ?? p.beam, p.to_starboard ?? 0] : undefined}); }
+      seaPut(String(p.mmsi), seaRec(p, c)); }
     seaStream(box);
   }catch(e){ net.direct.sea = {ok: net.direct.sea?.ok || 0, error: String(e.message || e)}; if (e.status === 429) sea.at = Date.now() + 30000; }
   finally{ sea.busy = false; }
+}
+const seaRec = (p, c) => ({lat:c[1], lon:c[0], spd:p.sog != null && p.sog < 102 ? p.sog*.514444 : 0, hdg:okH(p.cog) ?? okH(p.heading), t:ts(p.position_at), name:p.name?.trim(),
+        shipType:p.type, imo:p.imo, callsign:p.callsign, dest:cleanDest(p.destination), eta:soon(p.eta), navStat:p.nav_status, draught:p.draught, trueHdg:okH(p.heading) ?? undefined,
+        dims: p.length ? [p.to_bow ?? p.length, p.to_stern ?? 0, p.to_port ?? p.beam, p.to_starboard ?? 0] : undefined});
+export async function seaShip(mmsi){                  // una nave precisa, ovunque sia
+  const j = await http(`https://ais.openwaters.io/v1/vessels?mmsi=${mmsi}`, {timeout: 15000}), f = j.features?.[0], c = f?.geometry?.coordinates, p = f?.properties;
+  if (!c) return false;
+  seaPut(String(p.mmsi), seaRec(p, c)); return true;
 }
 function seaStream(box){
   sea.ws?.close();
