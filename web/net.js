@@ -183,7 +183,7 @@ const SRC = {
         model:s.subtype||s.type, manufacturer:s.manufacturer, freq:s.frequency, batt:s.batt, uploader:s.uploader_callsign, sats:s.sats}; });
   },
 };
-const LAYER = {ship:[['ais',30e3],['no',20e3],['bos',15e3]], train:[['fi',15e3],['us',30e3],['no',20e3],['bos',15e3]], transit:[['no',20e3],['bos',15e3]], balloon:[['sonde',30e3]]};
+const LAYER = {ship:[['ais',30e3],['no',20e3],['bos',15e3]], train:[['fi',15e3],['us',30e3],['no',20e3],['bos',15e3]], transit:[['no',20e3],['bos',15e3]], balloon:[['sonde',90e3]]};
 const recs = new Map();
 async function layer(kind){
   const got = await Promise.allSettled(LAYER[kind].map(([k,ttl]) => keep(k, ttl, SRC[k])));
