@@ -398,6 +398,7 @@ async function pollRoutes(){
   for (let i=0; i<want.length; i+=6000){
     try{
       const j = await api('/api/routes', {method:'POST', timeout:60000, headers:{'Content-Type':'application/json'}, body:JSON.stringify({cs:want.slice(i,i+6000)})}); routeStatus = j.status || '';
+      if (j.done){ const d = new Set(j.done); want.slice(i,i+6000).forEach(c => { if (!d.has(c) && /^[A-Z]{3}\d/.test(c)) routeAsked.delete(c); }); }  // le altre al prossimo giro
       Object.assign(routeAps, j.airports);
       if (j.status !== 'pronto') want.slice(i,i+6000).forEach(c=>routeAsked.delete(c));
       for (const o of objs.values()) if (o.kind==='air' && o.cs && j.routes[o.cs]) { o.legs = j.routes[o.cs]; o._leg = null; }
@@ -584,11 +585,14 @@ function findPlace(q){
   for (const a of Object.values(routeAps)) if (norm(ccName(a[3])) === norm(q)) return {lat:null, lon:null, label:ccName(a[3])};
   return null;
 }
+const geocode = async name => { const j = await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=it&name='+encodeURIComponent(name), {signal: AbortSignal.timeout?.(8000)})).json();
+  if (!j.results?.[0]) throw new Error('luogo sconosciuto'); return j.results[0]; };
 function setPlace(q){
   const p = q ? findPlace(q) : null;
   placeF.q = p ? q.trim() : ''; placeF.ver++;
   placeF.label = q ? q.trim().replace(/^./, c => c.toUpperCase()) : '';
   if (p && p.lat != null) flyTo(p.lat, p.lon, 1.7);
+  else if (p) geocode(q).then(g => { if (placeF.q === q.trim()) flyTo(g.latitude, g.longitude, 1.7); }).catch(() => {});
   if (placeF.q) openPage('place'); else if (page === 'place') openPage(isPhone() ? null : 'now');
   if (pageBack === 'place' && !placeF.q) pageBack = null;
   rebuild();
@@ -623,7 +627,7 @@ function renderPlace(){
       <span class="rt">${esc(x.route)}</span>
       <span class="r">${x.state && x.state!=='in volo' ? esc(x.state) : (x.dep ? 'part. '+hm(x.dep) : '')}${x.arr ? ' · arr. '+hm(x.arr) : ''}</span></div>`).join('')}</div>`
       : `<p class="afhint">In questo momento nessun aereo o treno ${placeF.mode==='to' ? 'diretto qui' : 'partito da qui'} è in viaggio.</p>`}
-    <p class="afhint">Sul globo restano solo questi mezzi. Aerei: tratta nota per circa metà dei voli, orari stimati. Treni: Italia, USA/Canada e Norvegia.</p>`;
+    <p class="afhint">Sul globo restano solo questi mezzi. Aerei: tratta nota per circa 3 voli su 4, orari stimati. Treni: Italia, USA/Canada e Norvegia.</p>`;
   box.querySelectorAll('.pltabs .tg').forEach(b => b.onclick = () => { placeF.mode = b.dataset.m; placeF.ver++; renderPlace(); rebuild(); });
   box.querySelectorAll('.afitem').forEach(r => r.onclick = () => { const o = objs.get(r.dataset.key);
     if (o){ select(o); flyTo(o.cl ?? o.lat, o.co ?? o.lon, o.kind==='air' ? 1.45 : 1.22); } });
@@ -1784,8 +1788,7 @@ $('q').addEventListener('keydown', e=>{
     e.target.blur();
   } else {   // nessun mezzo con quel nome: forse è un posto qualunque del mondo
     const box = e.target;
-    fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=it&name='+encodeURIComponent(raw), {signal: AbortSignal.timeout?.(8000)}).then(r=>r.json()).then(j => {
-      const g = j.results?.[0]; if (!g) throw 0;
+    geocode(raw).then(g => {
       box.blur(); flyTo(g.latitude, g.longitude, 1.2); toast(`📍 ${esc(g.name)}${g.country ? ', '+esc(g.country) : ''}`, null, 3500);
     }).catch(() => { toast(`Non trovo “${esc(raw)}”. Prova con una città, un volo (es. RYR366N) o un treno.`); });
   }

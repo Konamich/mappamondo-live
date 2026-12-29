@@ -6,9 +6,12 @@ voli di linea di tutto il mondo. Viene scaricato una volta ogni 3 giorni
 """
 import csv
 import io
+import json
 import os
+import sqlite3
 import threading
 import time
+import urllib.parse
 import zipfile
 
 import ground
@@ -72,6 +75,58 @@ def loop():
         time.sleep(3600)
 
 
+# ---- cloud: l'archivio diventa un file preparato durante l'installazione, quasi senza memoria né processore
+DB = os.path.join(ground.ROOT, "data", "routes.db")
+
+
+def build():
+    """python3 server/routes.py build"""
+    import urllib.request
+    req = urllib.request.Request(URL, headers={"User-Agent": ground.UA})
+    raw = urllib.request.urlopen(req, timeout=120).read()
+    if os.path.exists(DB):
+        os.remove(DB)
+    db = sqlite3.connect(DB)
+    db.executescript("CREATE TABLE r(c TEXT PRIMARY KEY, l TEXT) WITHOUT ROWID; CREATE TABLE a(c TEXT PRIMARY KEY, d TEXT) WITHOUT ROWID;")
+    used = set()
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        for name in z.namelist():
+            if "/routes/schema-01/" in name and name.endswith(".csv"):
+                rows = [(x[0].upper(), x[4]) for x in csv.reader(io.StringIO(z.read(name).decode("utf-8-sig", "replace")))
+                        if len(x) >= 5 and x[0] != "Callsign" and x[4]]
+                used.update(c for _, l in rows for c in l.split("-"))
+                db.executemany("INSERT OR REPLACE INTO r VALUES(?,?)", rows)
+        for name in z.namelist():
+            if "/airports/schema-01/" in name and name.endswith(".csv"):
+                for x in csv.DictReader(io.StringIO(z.read(name).decode("utf-8-sig", "replace"))):
+                    code = x["ICAO"] or x["Code"]
+                    if code in used:
+                        d = [x["IATA"], x["Name"], x["Location"], x["CountryISO2"], round(float(x["Latitude"]), 4), round(float(x["Longitude"]), 4)]
+                        db.execute("INSERT OR REPLACE INTO a VALUES(?,?)", (code, json.dumps(d, ensure_ascii=False)))
+    db.commit()
+    print("tratte:", db.execute("SELECT count(*) FROM r").fetchone()[0], "aeroporti:", db.execute("SELECT count(*) FROM a").fetchone()[0])
+    db.close()
+
+
+def lookup_db(callsigns):
+    """Come lookup(), ma dal file preparato. None se il file non c'è."""
+    if not os.path.exists(DB):
+        return None
+    db = sqlite3.connect(f"file:{urllib.parse.quote(DB)}?mode=ro", uri=True)
+    try:
+        def get(table, keys):
+            out = {}
+            for i in range(0, len(keys), 500):
+                part = keys[i:i + 500]
+                out.update(db.execute(f"SELECT * FROM {table} WHERE c IN ({','.join('?' * len(part))})", part))
+            return out
+        found = {c: l.split("-") for c, l in get("r", sorted({c.strip().upper() for c in callsigns[:30000]})).items()}
+        aps = get("a", sorted({c for l in found.values() for c in l}))
+        return {"routes": found, "airports": {c: json.loads(d) for c, d in aps.items()}, "status": "pronto"}
+    finally:
+        db.close()
+
+
 def lookup(callsigns):
     """{nominativo: ["LIRF", "EGLL", ...]} + gli aeroporti citati."""
     out, aps = {}, {}
@@ -94,3 +149,9 @@ def status():
 
 def start():
     threading.Thread(target=loop, daemon=True).start()
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["build"]:
+        build()

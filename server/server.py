@@ -583,7 +583,11 @@ class Handler(SimpleHTTPRequestHandler):
                 cs = json.loads(self.rfile.read(min(n, 600000)) or b"{}").get("cs") or []
             except Exception:
                 return self.send_json({"error": "richiesta non valida"}, 400)
-            return self.send_json(routes.lookup([c for c in cs if isinstance(c, str)]))
+            cs = [c for c in cs if isinstance(c, str)]
+            if ground.LITE:
+                found = routes.lookup_db(cs)
+                return self.send_json(found, 200) if found else self.send_json({"error": "tratte non preparate"}, 404)
+            return self.send_json(routes.lookup(cs))
         if self.path != "/api/config":
             return self.send_json({"error": "non trovato"}, 404)
         if not self.is_owner():

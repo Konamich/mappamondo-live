@@ -74,7 +74,7 @@ export async function api(path, opt = {}){
       return {now: Date.now()/1000, items: [...(a.value?.items||[]), ...(b.value?.items||[])], partial: !a.value || !b.value || a.value.partial};
     }
   }
-  if (net.up && (!net.lite || !/^\/api\/(layer|events|lightning|tle|routes|sonde|wx|route|aircraft)\b/.test(path))){
+  if (net.up && (!net.lite || !/^\/api\/(layer|events|lightning|tle|sonde|wx|route|aircraft)\b/.test(path))){
     try{
       const r = await http(net.server + path, opt);
       net.fails = 0; net.lastOk = Date.now();
@@ -221,11 +221,11 @@ async function airlineRoutes(code, digit){
 }
 async function routes(cs){
   const by = {}; for (const c of cs){ const m = /^([A-Z]{3})(\d)/.exec(c); if (m) (by[m[1]+m[2]] ||= []).push(c); }
-  const todo = Object.entries(by).sort((a,b) => b[1].length - a[1].length).slice(0, 60), out = {};
+  const todo = Object.entries(by).sort((a,b) => b[1].length - a[1].length).slice(0, 40), out = {}, done = Object.entries(by).filter(([k]) => todo.some(t => t[0] === k)).flatMap(x => x[1]);
   await Promise.all([0,1,2,3].map(async () => { for (let e; (e = todo.shift());){ const m = await airlineRoutes(e[0].slice(0,3), e[0][3]); for (const c of e[1]) if (m[c]) out[c] = m[c]; } }));
   const ap = await airports(), aps = {};
   for (const l of Object.values(out)) for (const c of l) if (ap.by[c]) aps[c] = ap.by[c];
-  return {routes: out, airports: aps, status: 'pronto'};
+  return {routes: out, airports: aps, status: 'pronto', done};
 }
 const airports = () => keep('airports', 864e5, async () => { const list = await http('data/airports.json'); const by = {};
   for (const a of list) by[a[1]] = [a[0], a[2], a[5], a[6], a[3], a[4]]; return {list, by}; });

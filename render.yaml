@@ -5,7 +5,7 @@ services:
     runtime: python
     plan: free
     region: frankfurt
-    buildCommand: python3 -m py_compile server/server.py
+    buildCommand: python3 -m py_compile server/server.py && (python3 server/routes.py build || echo 'tratte non disponibili, le leggera il telefono')
     startCommand: python3 server/server.py
     healthCheckPath: /api/status
     buildFilter:

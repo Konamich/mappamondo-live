@@ -1,5 +1,6 @@
 # dati scaricati e chiavi: mai nel repository
 cache/
+server/data/routes.db
 config.json
 !web/config.json
 tools/
