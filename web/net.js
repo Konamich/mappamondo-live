@@ -232,6 +232,8 @@ async function routes(cs){
 const airports = () => keep('airports', 864e5, async () => { const list = await http('data/airports.json'); const by = {};
   for (const a of list) by[a[1]] = [a[0], a[2], a[5], a[6], a[3], a[4]]; return {list, by}; });
 
+export const stationList = () => keep('stations', 864e5, () => http('data/stations.json', {timeout: 30000}));   // stazioni italiane: codice, nome, lat, lon, principale
+
 const EV = {
   quakes: [120e3, async () => (await http('https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson')).features.filter(f => f.properties.mag != null).map(f => { const p = f.properties, [lon,lat,depth] = f.geometry.coordinates;
     return {id:f.id, lat, lon, depth, mag:p.mag, place:p.place, t:p.time/1000, tsunami:p.tsunami, alert:p.alert, felt:p.felt, url:p.url, type:p.type}; })],

@@ -18,6 +18,7 @@ jobs:
       - run: python3 -m py_compile server/*.py
       - run: for f in web/app.js web/net.js web/sky.js web/sw.js; do node --input-type=module --check < "$f"; done
       - run: python3 -m json.tool web/manifest.webmanifest > /dev/null
+      - run: python3 -m json.tool web/data/stations.json > /dev/null
   pubblica:
     if: github.event_name != 'pull_request'
     needs: controlla

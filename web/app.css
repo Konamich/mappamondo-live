@@ -59,6 +59,14 @@
   .tbl tr{cursor:pointer}
   .tbl tr:hover td{background:rgba(255,255,255,.04)}
   .tbl td.r{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+  .plst{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none} .plst .tg{flex:none;border-color:rgba(255,143,143,.45)}
+  .board{margin:8px 0;table-layout:fixed} .board td{padding:7px 2px;vertical-align:middle}
+  .board .bt{width:46px;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+  .board .bd b,.board .bd small{display:block;overflow:hidden;text-overflow:ellipsis} .board small{color:var(--muted);font-size:11.5px}
+  .board em{font-style:normal;font-weight:600} .board .bad{color:var(--bad)} .board .warnc{color:#ffd866} .board .ok{color:var(--live)}
+  .board .bp{width:46px;text-align:center;font-size:15px;font-weight:700;color:var(--muted)} .board .bp small{display:block;font-size:9.5px;font-weight:400;line-height:1.1}
+  .board .sure{color:var(--text)} .board .moved{color:#ffd866}
+  .board .gone{opacity:.5} .board .sop .bt,.board .sop .bd b{text-decoration:line-through;color:var(--muted)}
   .count{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.5px}
   .wxlegend{height:7px;border-radius:4px;margin:2px 9px 4px}
   .layer{border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.03)}

@@ -24,6 +24,7 @@ si aggiornano molto più spesso:
 import gzip
 import json
 import os
+import re
 import socket
 import subprocess
 import shutil
@@ -486,6 +487,20 @@ class Handler(SimpleHTTPRequestHandler):
                     r.update(cached(("fitrain", oid), 30,
                                     lambda: ground.finland_train(r["trainNumber"], r["departureDate"])) or {})
                 return self.send_json(r)
+
+            if p.startswith("/api/station/"):
+                # /api/station/<codice>/<partenze|arrivi>
+                cod, _, what = p[len("/api/station/"):].partition("/")
+                italy = ground.SOURCES["italia"]
+                if what not in ("partenze", "arrivi") or (italy.stations and cod not in italy.stations) or not re.fullmatch(r"[A-Z]\d{5}", cod):
+                    return self.send_json({"error": "stazione sconosciuta"}, 400)
+                return self.send_json(cached(("station", cod, what), 45, lambda: italy.board(cod, what), stale=300))
+
+            if p.startswith("/api/train/"):
+                oid = p[len("/api/train/"):]
+                if not re.fullmatch(r"it[A-Z]\d{5}-\d{1,6}-\d{13}", oid):
+                    return self.send_json({"error": "treno sconosciuto"}, 400)
+                return self.send_json(cached(("train", oid), 20, lambda: ground.SOURCES["italia"].lookup(oid)))
 
             if p.startswith("/api/tle/"):
                 g = p.rsplit("/", 1)[1]

@@ -18,7 +18,7 @@ L'app chiede i dati al server; se il server è spento o lento legge le fonti dir
 |---|---|---|
 | Navi di tutto il mondo (nella zona inquadrata), treni di Finlandia, Norvegia, USA e Canada, Boston | ✓ | ✓ |
 | Satelliti, meteo, fulmini, terremoti, incendi, lanci, palloni sonda | ✓ | ✓ |
-| Aerei, treni italiani, Paesi Bassi, Helsinki | – | ✓ |
+| Aerei, treni italiani e tabelloni delle stazioni, Paesi Bassi, Helsinki | – | ✓ |
 
 Il pallino in alto dice come va: verde = tutto in diretta, arancione = senza server, rosso = senza rete.
 

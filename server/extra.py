@@ -7,6 +7,7 @@ Altre fonti di mezzi live, registrate in ground.SOURCES:
     stazioni in base a orari reali e ritardo (non esiste un GPS pubblico)
   - Radiosonde (SondeHub): palloni sonda meteo in volo in tutto il mondo
 """
+import html
 import http.client
 import json
 import math
@@ -350,6 +351,14 @@ def vt_get(path, timeout=20):
     return json.loads(b)
 
 
+def vt_now():
+    return urllib.parse.quote(datetime.now(ROME).strftime("%a %b %d %Y %H:%M:%S GMT%z"))
+
+
+def clean(s):
+    return " ".join(html.unescape(str(s or "")).split())
+
+
 def ms(t):
     return int(t * 1000) if t else None
 
@@ -407,8 +416,7 @@ class ItalyTrains(Source):
             time.sleep(15)
 
     def discover(self):
-        ds = datetime.now(ROME).strftime("%a %b %d %Y %H:%M:%S GMT%z")
-        ds = urllib.parse.quote(ds)
+        ds = vt_now()
         found = 0
         for cod in self.hubs:
             for what in ("partenze", "arrivi"):
@@ -428,6 +436,52 @@ class ItalyTrains(Source):
                 time.sleep(0.25)
         self.discovered_at = time.time()
         print(f"[italia] scoperti {found} nuovi treni, totale {len(self.trains)}")
+
+    def board(self, cod, what):
+        """Tabellone di una stazione, ridotto ai campi che l'app mostra. what: partenze | arrivi."""
+        dep = what == "partenze"
+        side, zona = ("Partenza", "destinazione") if dep else ("Arrivo", "origine")
+        rows = []
+        for t in vt_get(f"/{what}/{cod}/{vt_now()}", timeout=9) or []:
+            when = t.get("orarioPartenza" if dep else "orarioArrivo")
+            if not when or not t.get("numeroTreno"):
+                continue
+            real, plan = (clean(t.get(f"binario{x}{side}Descrizione")) for x in ("Effettivo", "Programmato"))
+            word = clean((t.get(f"compInStazione{side}") or [""])[0]).lower()  # "Partito", "Arrivato", "In stazione"
+            prov = t.get("provvedimento") or 0
+            orig, day = t.get("codOrigine"), t.get("dataPartenzaTreno")
+            rows.append({"id": f"it{orig}-{t['numeroTreno']}-{day}" if orig and day else None,
+                         "n": " ".join(str(t.get("compNumeroTreno") or t["numeroTreno"]).split()),
+                         "to": clean(t.get(zona) or t.get(zona + "Estera")).title(), "t": when,
+                         "late": t.get("ritardo"), "plat": real or plan, "sure": bool(real), "moved": bool(real and plan and real != plan),
+                         "st": "gone" if word.startswith(("partit", "arrivat")) else "in" if word else "wait" if t.get("nonPartito") else "",
+                         "alert": "sop" if prov == 1 else "var" if prov else ""})
+        rows.sort(key=lambda r: r["t"])
+        return {"id": cod, "at": int(time.time()), "rows": rows}
+
+    def lookup(self, oid):
+        """Un treno scelto dal tabellone, anche se non passa dalle stazioni principali e quindi non lo conoscevamo."""
+        k = oid[2:].replace("-", "/", 2)
+        tr = self.trains.get(k)
+        if not (tr and tr.get("stops") and time.time() - tr.get("updated", 0) < 60):
+            if tr is None:
+                if len(self.trains) > 6000:
+                    return {"state": "none"}
+                self.trains[k] = {"next": 0}
+            try:
+                self.update(k)
+            finally:
+                if tr is None and not (self.trains.get(k) or {}).get("stops"):
+                    self.trains.pop(k, None)
+            tr = self.trains.get(k)
+        stops = (tr or {}).get("stops")
+        if not stops:
+            return {"state": "none"}
+        rec = self.find(oid)
+        if rec and not tr.get("done"):
+            return {"state": "run", "rec": rec}
+        started = any(s["depR"] or s["arrR"] for s in stops)
+        return {"state": "done" if started else "wait", "from": tr["from"], "to": tr["to"], "dep": ms(stops[0]["depP"])}
 
     def update(self, key):
         orig, num, dt = key.split("/")
