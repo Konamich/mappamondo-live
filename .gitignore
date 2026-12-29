@@ -1,0 +1,9 @@
+# dati scaricati e chiavi: mai nel repository
+cache/
+config.json
+!web/config.json
+tools/
+__pycache__/
+*.pyc
+.DS_Store
+.claude/settings.local.json
