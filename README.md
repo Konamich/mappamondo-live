@@ -28,11 +28,14 @@ Serve solo Python 3 e `curl`, già presenti sul Mac: doppio clic su `avvia.comma
 
 `condividi.command` crea un link pubblico temporaneo con [cloudflared](https://github.com/cloudflare/cloudflared/releases) in `tools/cloudflared`. Quel link si può incollare nell'app in *Altro → Indirizzo del server*.
 
-Il `Dockerfile` permette di tenere il server su un servizio cloud.
+### In cloud
+
+`render.yaml` crea il server gratuito su [Render](https://render.com) in modalità leggera (`LITE=1`): tiene solo aerei, treni italiani, Paesi Bassi e Helsinki, il resto lo legge il telefono. Si ferma dopo 15 minuti senza visite e riparte da solo in circa un minuto. Il suo indirizzo va in `web/config.json`.
 
 | Variabile | A cosa serve |
 |---|---|
 | `PORT`, `HOST` | porta e indirizzo (8765, 0.0.0.0) |
+| `LITE` | `1` = modalità leggera per il cloud |
 | `DATA_DIR` | cartella per cache e configurazione |
 | `OPENSKY_CLIENT_ID`, `OPENSKY_CLIENT_SECRET` | aerei del mondo ogni 90 s invece di 15 min |
 | `AISSTREAM_API_KEY` | navi di tutto il mondo |

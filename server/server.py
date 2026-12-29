@@ -26,9 +26,13 @@ import json
 import os
 import socket
 import subprocess
+import shutil
+import ssl
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 
 import extra
@@ -50,8 +54,30 @@ CLIENT_SECRET = os.environ.get("OPENSKY_CLIENT_SECRET")
 GLOBAL_INTERVAL = 90 if CLIENT_ID else 900
 
 
+def http_py(url, headers=None, data=None, timeout=45):
+    """Come curl() ma senza processi esterni: per il cloud, dove i certificati di Python sono a posto."""
+    if isinstance(data, str):
+        data = data.encode()
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": UA, "Accept-Encoding": "gzip", **(headers or {})})
+    try:
+        r = urllib.request.urlopen(req, timeout=timeout, context=_ssl_ctx)
+    except urllib.error.HTTPError as e:
+        r = e
+    with r:
+        body = r.read()
+        hdrs = {k.lower(): v for k, v in r.headers.items()}
+        if hdrs.get("content-encoding") == "gzip":
+            body = gzip.decompress(body)
+        return r.status, hdrs, body
+
+
+_ssl_ctx = ssl.create_default_context()
+
+
 def curl(url, headers=None, data=None, timeout=45):
     """HTTP GET/POST via curl (evita problemi di certificati SSL di Python su macOS)."""
+    if ground.LITE or not shutil.which("curl"):
+        return http_py(url, headers, data, timeout)
     cmd = ["curl", "-s", "-L", "--compressed", "-m", str(timeout), "-A", UA,
            "-D", "-", "-o", "-", url]
     for k, v in (headers or {}).items():
@@ -83,6 +109,7 @@ class OpenSky:
         self.remaining = None
         self.error = None
         self.token = None
+        self.gz = (0, b"")
         self.token_exp = 0
         self.disk = os.path.join(ground.CACHE_DIR, "opensky.json")
         try:  # riparte subito con l'ultima fotografia, se recente (e risparmia crediti)
@@ -169,6 +196,30 @@ _rr = [0]
 _live_lock = threading.Lock()
 
 
+_AC = ("hex", "flight", "r", "t", "desc", "ownOp", "lat", "lon", "alt_baro", "alt_geom", "gs", "track", "true_heading",
+       "baro_rate", "geom_rate", "squawk", "category", "emergency", "dbFlags", "seen_pos")
+
+
+def slim(a):
+    """Solo i campi che l'app mostra: meno della metà dei dati sul telefono."""
+    o = {k: a[k] for k in _AC if a.get(k) not in (None, "", "none", 0) or k == "gs" and k in a}
+    if o.get("alt_baro") not in (None, "ground"):
+        o.pop("alt_geom", None)
+    if "track" in o:
+        o.pop("true_heading", None)
+        o["track"] = round(o["track"])
+    if "baro_rate" in o:
+        o.pop("geom_rate", None)
+    for k in ("lat", "lon"):
+        if k in o:
+            o[k] = round(o[k], 4)
+    if "flight" in o:
+        o["flight"] = o["flight"].strip()
+    if isinstance(o.get("gs"), float):
+        o["gs"] = round(o["gs"])
+    return o
+
+
 def live_get(kind, **kw):
     n = len(LIVE_SOURCES)
     for i in range(n):
@@ -198,7 +249,7 @@ def live_get(kind, **kw):
             _rr[0] = (_rr[0] + 1) % n
             j = json.loads(b)
             ac = j.get("ac") or j.get("aircraft") or []
-            return json.dumps({"now": j.get("now"), "ac": ac, "src": src["name"]}).encode()
+            return json.dumps({"now": j.get("now"), "ac": [slim(a) for a in ac], "src": src["name"]}, separators=(",", ":")).encode()
     return None
 
 
@@ -290,9 +341,17 @@ class Handler(SimpleHTTPRequestHandler):
             self.close_connection = True  # il telefono ha chiuso o cambiato rete: normale
 
     def send_bytes(self, body, ctype, status=200, extra=None):
-        zipped = len(body) > 1200 and ctype != "image/png" and "gzip" in (self.headers.get("Accept-Encoding") or "")
+        if ground.LITE and self.path.startswith("/api/global") and len(body) > 100000 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            with opensky.lock:  # si comprime una volta sola per tutti
+                if opensky.gz[0] != opensky.fetched_at:
+                    opensky.gz = (opensky.fetched_at, gzip.compress(body, 6))
+                body = opensky.gz[1]
+            extra = {**(extra or {}), "Content-Encoding": "gzip", "Vary": "Accept-Encoding"}
+            zipped = False
+        else:
+            zipped = len(body) > 1200 and ctype != "image/png" and "gzip" in (self.headers.get("Accept-Encoding") or "")
         if zipped:
-            body = gzip.compress(body, 5)
+            body = gzip.compress(body, 4 if ground.LITE else 6)
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         if zipped:
@@ -328,14 +387,14 @@ class Handler(SimpleHTTPRequestHandler):
                 meta = {"X-Fetched-At": int(at), "X-Next-At": int(opensky.next_at),
                         "X-Credits": opensky.remaining if opensky.remaining is not None else "",
                         "X-Error": opensky.error or ""}
-                if not data:
-                    return self.send_json({"states": None, "pending": True}, 200, meta)
+                if not data or q.get("since", [""])[0] == str(int(at)):
+                    return self.send_json({"states": None, "same": bool(data)}, 200, meta)  # già sul telefono: niente da rimandare
                 return self.send_json(data, 200, meta)
 
             if p == "/api/region":
                 lat = round(float(q["lat"][0]))
                 lon = round(float(q["lon"][0]))
-                r = min(int(float(q.get("r", ["250"])[0])), 250)
+                r = max(30, min(int(float(q.get("r", ["250"])[0])), 250))
 
                 def f():
                     return live_get("point", lat=lat, lon=lon, r=r)
@@ -416,7 +475,12 @@ class Handler(SimpleHTTPRequestHandler):
                 kind = p.rsplit("/", 1)[1]
                 if kind not in ("ship", "train", "transit", "balloon"):
                     return self.send_json({"error": "tipo sconosciuto"}, 400)
-                return self.send_json(ground.layer(kind))
+                try:
+                    la, lo, d = (float(x) for x in q["near"][0].split(","))
+                    near = (la, lo, max(1.0, min(d, 90.0)))
+                except (KeyError, ValueError):
+                    near = None
+                return self.send_json(ground.layer(kind, near))
 
             if p.startswith("/api/obj/"):
                 oid = urllib.parse.unquote(p.split("/api/obj/", 1)[1])
@@ -436,7 +500,7 @@ class Handler(SimpleHTTPRequestHandler):
 
             if p == "/api/status":
                 cfg = ground.load_config()
-                return self.send_json({"sources": ground.status(),
+                return self.send_json({"sources": ground.status(), "lite": ground.LITE,
                                        "opensky": {"fetched": int(opensky.fetched_at), "credits": opensky.remaining,
                                                    "error": opensky.error},
                                        "lightning": world.lightning.status(),
@@ -566,7 +630,10 @@ def main():
     extra.register()
     ground.start()
     threads = {}
-    for name, target in (("opensky", opensky.loop), ("fulmini", world.lightning.loop), ("tratte", routes.loop)):
+    jobs = [("opensky", opensky.loop)]
+    if not ground.LITE:
+        jobs += [("fulmini", world.lightning.loop), ("tratte", routes.loop)]
+    for name, target in jobs:
         t = threading.Thread(target=target, daemon=True)
         t.start()
         threads[name] = (t, target)

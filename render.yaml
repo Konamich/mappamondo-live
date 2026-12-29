@@ -1,0 +1,17 @@
+# Server in cloud gratuito (Render). Si ferma dopo 15 minuti senza visite e riparte da solo alla prima apertura dell'app.
+services:
+  - type: web
+    name: mappamondo-live
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: python3 -m py_compile server/server.py
+    startCommand: python3 server/server.py
+    healthCheckPath: /api/status
+    buildFilter:
+      paths: [server/**, render.yaml]
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: PYTHONUNBUFFERED
+        value: "1"

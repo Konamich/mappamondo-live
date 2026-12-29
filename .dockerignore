@@ -1,7 +1,0 @@
-.git
-.claude
-tools
-**/cache
-**/config.json
-!web/config.json
-**/__pycache__

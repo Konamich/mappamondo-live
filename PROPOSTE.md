@@ -2,7 +2,7 @@
 
 In ordine di utilità.
 
-1. **Server sempre acceso**: metterlo su un servizio cloud, così aerei e treni italiani ci sono anche a Mac spento. Il `Dockerfile` è pronto, da provare.
+1. **Server sempre acceso**: metterlo su un servizio cloud, così aerei e treni italiani ci sono anche a Mac spento. Configurazione pronta in `render.yaml`.
 2. **Navi di tutto il mondo**: basta una chiave gratuita di aisstream.io.
 3. **Aerei del mondo ogni 90 secondi** invece di 15 minuti: basta un account gratuito OpenSky.
 4. **Avvisi ad app chiusa**: volo atterrato, temporale in arrivo, stazione spaziale visibile. Richiede il server sempre acceso.

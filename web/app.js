@@ -273,7 +273,7 @@ function upsertAir(hex, d){
 let lastGlobal = 0, globalMeta = {};
 async function pollGlobal(){
   try{
-    const {data:j, headers:h} = await api('/api/global', {meta:true, timeout:30000});
+    const {data:j, headers:h} = await api('/api/global?since='+lastGlobal, {meta:true, timeout:30000});
     globalMeta = { fetched:+h.get('X-Fetched-At'), next:+h.get('X-Next-At'), credits:h.get('X-Credits') };
     if (globalMeta.fetched && globalMeta.fetched !== lastGlobal){
       if (j.states){
@@ -313,21 +313,23 @@ function ingestAdsb(j){
       mil: (a.dbFlags & 1) ? true : undefined });
   }
 }
-async function pollRegion(lat, lon){
-  try{ ingestAdsb(await api(`/api/region?lat=${lat}&lon=${lon}&r=250`, {timeout:20000})); }catch(e){}
+async function pollRegion(lat, lon, r = 250){
+  try{ ingestAdsb(await api(`/api/region?lat=${lat}&lon=${lon}&r=${r}`, {timeout:20000})); }catch(e){}
 }
-every(4000, async ()=>{
+// zona inquadrata ogni 8 s (il raggio segue lo zoom); gli altri continenti di rado, se c'è già la fotografia mondiale
+every(isPhone() ? 8000 : 5000, async ()=>{
   if (!filt.air.on) return;
   regionTurn++;
-  if (regionTurn % 2){ const c = toLatLon(camera.position); await pollRegion(c.lat, c.lon); }
+  if (regionTurn % (globalMeta.fetched ? 4 : 2)){ const c = toLatLon(camera.position); await pollRegion(c.lat, c.lon, Math.round(Math.min(250, Math.max(50, (camera.position.length()-1)*1100)))); }
   else { const h = HUBS[hubIdx++ % HUBS.length]; await pollRegion(h[0], h[1]); }
 });
 
 // ---- navi, treni, trasporto urbano
 async function pollLayer(kind){
+  const zoomed = kind === 'transit' && camera.position.length() < 1.7, at = zoomed ? toLatLon(camera.position) : null;
   if (!filt[kind].on && !(kind === 'train' && placeF.q)) return;
   try{
-    const j = await api('/api/layer/'+kind, {timeout:20000});
+    const j = await api('/api/layer/'+kind+(at ? `?near=${at.lat.toFixed(1)},${at.lon.toFixed(1)},${Math.ceil((camera.position.length()-1)*45)+3}` : ''), {timeout:20000});
     const seen = new Set();
     for (const [id,sub,lat,lon,spd,hdg,t,name,from,to,depT,arrT,delay] of j.items){
       const o = getObj(kind, id); seen.add(o.key);
@@ -342,7 +344,9 @@ async function pollLayer(kind){
 
 async function pollAirx(){ if (!filt.air.on) return; try{ ingestAdsb(await api('/api/airx', {timeout:40000})); }catch(e){} }
 every(60000, pollAirx);
-every(10000, () => pollLayer('train')); every(15000, () => pollLayer('ship')); every(10000, () => pollLayer('transit')); every(30000, () => pollLayer('balloon'));
+every(15000, () => pollLayer('train')); every(30000, () => pollLayer('ship'));
+let transitAt = 0;   // bus e tram: spesso solo da vicino, da lontano sono puntini
+every(5000, async () => { const wait = camera.position.length() < 1.7 ? 10000 : 60000; if (Date.now() - transitAt < wait) return; transitAt = Date.now(); await pollLayer('transit'); }); every(30000, () => pollLayer('balloon'));
 
 // ---- satelliti (TLE CelesTrak + SGP4 nel browser)
 const satLoaded = {};
@@ -1866,7 +1870,7 @@ function renderNow(){
   const {mine, world} = digest(); nowRows = [...mine, ...world];
   const row = (r,i) => `<button class="nrow" type="button" data-i="${i}"><i>${r.i}</i><span><b>${esc(r.t)}</b><small>${esc(r.d)}</small></span></button>`;
   const noAir = !counts.air?.all && net.up === false;
-  $('p-now').innerHTML = `${noAir ? '<p class="warn">Gli aerei passano dal server, che ora non risponde. Riprovo da solo; il resto è in diretta.</p>' : ''}
+  $('p-now').innerHTML = `${noAir ? `<p class="warn">${net.cloud && Date.now()-net.bootAt < 150000 ? 'Sto svegliando il server degli aerei: ci vuole circa un minuto. Il resto è già in diretta.' : 'Gli aerei passano dal server, che ora non risponde. Riprovo da solo; il resto è in diretta.'}</p>` : ''}
     <h3 class="lgroup">Vicino a te</h3>${me ? (mine.map(row).join('') || '<p class="afhint">Niente di rilevante nei dintorni adesso.</p>') : '<button class="tg wide" id="nowMe" type="button">📍 Usa la mia posizione</button><p class="afhint">Ti dico quali aerei hai sopra, i temporali in arrivo e quando passa la Stazione spaziale. La posizione resta sul tuo telefono.</p>'}
     <h3 class="lgroup">Nel mondo</h3>${world.map((r,i) => row(r, i+mine.length)).join('') || '<p class="afhint">Sto raccogliendo i dati…</p>'}`;
 }

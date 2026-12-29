@@ -7,6 +7,7 @@ Altre fonti di mezzi live, registrate in ground.SOURCES:
     stazioni in base a orari reali e ritardo (non esiste un GPS pubblico)
   - Radiosonde (SondeHub): palloni sonda meteo in volo in tutto il mondo
 """
+import http.client
 import json
 import math
 import os
@@ -111,7 +112,7 @@ class NLTransit(Source):
             return None
         if st != 200:
             raise RuntimeError(f"HTTP {st}")
-        self.interval = 30
+        self.interval = 45 if ground.LITE else 30
         out = {}
         now = time.time()
         for ent in pb(b).get(2, []):
@@ -280,13 +281,68 @@ class HSL(Source):
             self.records[vid] = rec
 
 
+class HSLFeed(Source):
+    """Helsinki per la modalità cloud: una fotografia ogni 20 s invece di mille messaggi al secondo."""
+    name = "HSL (Helsinki)"
+    interval = 20
+
+    def fetch(self):
+        st, _, b = ground.curl("https://realtime.hsl.fi/realtime/vehicle-positions/v2/hsl", timeout=30)
+        if st != 200:
+            raise RuntimeError(f"HTTP {st}")
+        out, now = {}, time.time()
+        for ent in pb(b).get(2, []):
+            v = pb(pb(ent).get(4, [b""])[0])
+            if 2 not in v or 1 not in v:
+                continue
+            p, trip, t = pb(v[2][0]), pb(v[1][0]), v.get(5, [now])[0]
+            if 1 not in p or now - t > 300:
+                continue
+            rid = trip.get(5, [b""])[0].decode()
+            veh = pb(v[8][0]).get(1, [b"?"])[0].decode() if 8 in v else rid
+            if rid.startswith("31M"):
+                kind, sub, line = "transit", "metro", rid[2:4]
+            elif rid.startswith("300"):
+                kind, sub, line = "train", "helsinki", rid[4:]
+            elif rid.startswith("1019"):
+                kind, sub, line = "ship", "passeggeri", rid[1:].lstrip("0")
+            else:
+                line = rid[1:].lstrip("0")
+                num = "".join(c for c in line if c.isdigit())
+                kind, sub = "transit", "tram" if rid[:2] == "10" and num and int(num) <= 15 else "bus"
+            vid = "hsl" + veh.replace("/", "-")
+            out[vid] = {"id": vid, "kind": kind, "sub": sub, "lat": p[1][0], "lon": p[2][0], "spd": p.get(5, [0])[0],
+                        "hdg": p.get(3, [None])[0], "t": t, "name": f"Linea {line}", "src": "HSL (Helsinki)", "line": line,
+                        "vehicleLabel": veh, "country": "Finlandia"}
+        return out
+
+
 # ---------------------------------------------------------------- Italia (ViaggiaTreno, posizione stimata)
 VT = "http://www.viaggiatreno.it/infomobilita/resteasy/viaggiatreno"
 ROME = ZoneInfo("Europe/Rome")
 
 
+_vt = threading.local()  # un collegamento aperto per ogni lavoro: molto più leggero che riaprirlo ogni volta
+
+
+def _vt_request(path, timeout):
+    for attempt in (0, 1):
+        c = getattr(_vt, "c", None)
+        if c is None:
+            c = _vt.c = http.client.HTTPConnection("www.viaggiatreno.it", timeout=timeout)
+        try:
+            c.request("GET", VT.split("viaggiatreno.it", 1)[1] + path, headers={"User-Agent": BROWSER_UA})
+            r = c.getresponse()
+            return r.status, r.read()
+        except (http.client.HTTPException, OSError):
+            c.close()
+            _vt.c = None
+            if attempt:
+                raise
+
+
 def vt_get(path, timeout=20):
-    st, _, b = ground.curl(VT + path, headers={"User-Agent": BROWSER_UA}, timeout=timeout)
+    st, b = _vt_request(path, timeout)
     if st == 204 or (st == 200 and not b.strip()):
         return None
     if st != 200:
@@ -311,7 +367,9 @@ class ItalyTrains(Source):
 
     def load_stations(self):
         path = os.path.join(ground.CACHE_DIR, "it-stations.json")
-        if os.path.exists(path) and time.time() - os.path.getmtime(path) < 7 * 86400:
+        if not os.path.exists(path):  # copia inclusa nel progetto: si parte subito
+            path = os.path.join(ground.ROOT, "data", "it-stations.json")
+        if os.path.exists(path):
             with open(path) as f:
                 d = json.load(f)
         else:
@@ -336,6 +394,17 @@ class ItalyTrains(Source):
         self.stations = {k: tuple(v) for k, v in d["st"].items()}
         self.hubs = d["hubs"]
         print(f"[italia] {len(self.stations)} stazioni, {len(self.hubs)} stazioni principali")
+
+    def discover_loop(self):
+        while True:
+            try:
+                if self.stations:
+                    self.discover()
+                    time.sleep(600)
+                    continue
+            except Exception as e:
+                print("[italia] ricerca treni:", e)
+            time.sleep(15)
 
     def discover(self):
         ds = datetime.now(ROME).strftime("%a %b %d %Y %H:%M:%S GMT%z")
@@ -396,20 +465,21 @@ class ItalyTrains(Source):
             self.load_stations()
         except Exception as e:
             self.error = str(e)[:200]
+        if not getattr(self, "searching", False):  # la ricerca va in parallelo: i primi treni compaiono in pochi secondi
+            self.searching = True
+            threading.Thread(target=self.discover_loop, daemon=True).start()
         while True:
             try:
                 if not self.stations:
                     time.sleep(300)
                     self.load_stations()
                     continue
-                if time.time() - self.discovered_at > 900:
-                    self.discover()
                 now = time.time()
                 # via i treni arrivati e quelli di ieri rimasti senza "arrivo": altrimenti crescono all'infinito
-                for k in [k for k, t in self.trains.items() if (t.get("done") and now - t["done"] > 600)
+                for k in [k for k, t in list(self.trains.items()) if (t.get("done") and now - t["done"] > 600)
                           or now * 1000 - float(k.rsplit("/", 1)[1] if k.rsplit("/", 1)[1].isdigit() else now * 1000) > 36 * 3600e3]:
-                    del self.trains[k]
-                todo = sorted((t.get("updated", 0), k) for k, t in self.trains.items() if not t.get("done"))
+                    self.trains.pop(k, None)
+                todo = sorted((t.get("updated", 0), k) for k, t in list(self.trains.items()) if not t.get("done"))
                 for _, k in todo[:60]:
                     try:
                         self.update(k)
@@ -502,7 +572,7 @@ class ItalyTrains(Source):
 
     def status(self):
         s = super().status()
-        s["count"] = sum(1 for t in self.trains.values() if t.get("stops") and not t.get("done"))
+        s["count"] = sum(1 for t in list(self.trains.values()) if t.get("stops") and not t.get("done"))
         s["known"] = len(self.trains)
         return s
 
@@ -554,6 +624,14 @@ def sonde_track(serial):
 
 
 def register():
+    if ground.LITE:
+        keep = ("aisstream",) if os.environ.get("AISSTREAM_API_KEY") else ()
+        for k in [k for k in ground.SOURCES if k not in keep]:
+            del ground.SOURCES[k]
+        nl = NLTransit()
+        nl.interval = 45
+        ground.SOURCES.update({"nl": nl, "hsl": HSLFeed(), "italia": ItalyTrains()})
+        return
     ground.SOURCES.update({
         "nl": NLTransit(),
         "hsl": HSL(),

@@ -25,10 +25,14 @@ async function http(url, {timeout = 15000, method = 'GET', headers, body, as = '
 }
 
 // ------------------------------------------------------------------ server
-let booting = null;
+let booting = null, options = [''];
 async function boot(){
   let cfg = {}; try{ cfg = await http('config.json', {timeout: 4000}); }catch(e){}
-  net.server = (store.get('globe-server') || cfg.server || '').replace(/\/+$/, '');
+  const mine = store.get('globe-server');
+  // prima il server scelto a mano, poi quello che ha servito la pagina, poi quello in cloud
+  options = [...new Set([mine, '', cfg.server].filter(u => u != null).map(u => u.replace(/\/+$/, '')))];
+  if (/\.github\.io$/.test(location.hostname)) options = options.filter(Boolean);
+  net.server = options[0] || ''; net.cloud = !!cfg.server; net.bootAt = Date.now();
   await probe();
 }
 let probing = null;
@@ -36,8 +40,13 @@ export function probe(){
   return probing ||= (async () => {
     net.probedAt = Date.now();
     const was = net.up;
-    try{ const s = await http(net.server + '/api/status', {timeout: 5000}); net.up = Array.isArray(s.sources); }
-    catch(e){ net.up = false; }
+    const list = net.up === false ? options : [net.server, ...options.filter(o => o !== net.server)];
+    let ok = false;
+    for (const o of list) try{
+      const s = await http(o + '/api/status', {timeout: o ? 8000 : 4000});
+      if (Array.isArray(s.sources)){ net.server = o; net.lite = !!s.lite; ok = true; break; }
+    }catch(e){}
+    net.up = ok;
     if (net.up) net.fails = 0;
     probing = null;
     if (was !== net.up) changed();
@@ -47,14 +56,25 @@ export function probe(){
 export async function setServer(url){
   url = (url || '').trim().replace(/\/+$/, '');
   if (url && !/^https?:\/\//.test(url)) url = 'https://' + url;
-  store.set('globe-server', url || null); net.server = url; return probe();
+  store.set('globe-server', url || null); booting = boot(); await booting; return net.up;
 }
 
 export async function api(path, opt = {}){
   await (booting ||= boot());
   if (!net.up && Date.now() - net.probedAt > 20000) probe();      // il server potrebbe essere tornato
   let err = null;
-  if (net.up){
+  // server in cloud: ha solo ciò che il telefono non può leggere da sé, il resto si prende dalle fonti
+  if (net.up && net.lite){
+    const lm = path.match(/^\/api\/layer\/(ship|train|transit)/);
+    if (lm){
+      const [a, b] = await Promise.allSettled([http(net.server + path, opt), layer(lm[1])]);
+      if (a.status === 'rejected' && !a.reason?.status && ++net.fails >= 3){ net.up = false; changed(); } else if (a.value) net.fails = 0;
+      if (!a.value && !b.value) throw a.reason;
+      net.lastOk = Date.now();
+      return {now: Date.now()/1000, items: [...(a.value?.items||[]), ...(b.value?.items||[])], partial: !a.value || !b.value || a.value.partial};
+    }
+  }
+  if (net.up && (!net.lite || !/^\/api\/(layer|events|lightning|tle|routes|sonde|wx|route|aircraft)\b/.test(path))){
     try{
       const r = await http(net.server + path, opt);
       net.fails = 0; net.lastOk = Date.now();
@@ -264,7 +284,7 @@ export function imgUrls(what, arg){
     radar: `https://tilecache.rainviewer.com/v2/radar/${String(arg).replace('/', '/256/')}/2/1_1.png`,
   };
   const S = net.server + '/api/img/' + ({clouds: `clouds?s=${arg||''}&t=${Math.floor(Date.now()/3.6e6)}`, precip: `precip?t=${Math.floor(Date.now()/1.8e6)}`, radar: `radar/${arg}`})[what];
-  return net.up ? [S, D[what]] : [D[what]];
+  return net.up && !net.lite ? [S, D[what]] : [D[what]];
 }
 
 // ------------------------------------------------------------------ orologio dei lavori: mai due uguali insieme, fermi in tasca, subito freschi al ritorno

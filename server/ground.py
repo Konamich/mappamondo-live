@@ -30,6 +30,10 @@ CACHE_DIR = os.path.join(DATA_DIR, "cache")
 
 curl = None  # impostato da server.py
 
+# Modalità cloud (macchina gratuita, 1/10 di processore): il server tiene solo le fonti
+# che i telefoni non possono leggere da soli; tutto il resto l'app lo prende direttamente.
+LITE = os.environ.get("LITE", "1" if os.environ.get("RENDER") else "") == "1"
+
 
 def load_config():
     try:
@@ -534,17 +538,22 @@ def compact(recs, kind):
     for r in recs:
         if r["kind"] != kind:
             continue
-        out.append([r["id"], r["sub"], round(r["lat"], 5), round(r["lon"], 5), round(r.get("spd") or 0, 1),
+        out.append([r["id"], r["sub"], round(r["lat"], 4), round(r["lon"], 4), round(r.get("spd") or 0, 1),
                     None if r.get("hdg") is None else round(r["hdg"]), int(r.get("t") or 0), r.get("name") or "",
                     r.get("from") or None, r.get("to") or r.get("dest") or None, r.get("depT"), r.get("arrT"), r.get("delay")])
     return out
 
 
-def layer(kind):
+def layer(kind, near=None):
+    """Tutti i mezzi di un tipo; near=(lat, lon, gradi) limita alla zona inquadrata."""
     recs = []
     for s in SOURCES.values():
         recs.extend(s.snapshot())
-    return {"now": time.time(), "items": compact(recs, kind)}
+    if near:
+        la, lo, d = near
+        dx = d / max(0.2, math.cos(math.radians(la)))
+        recs = [r for r in recs if abs(r["lat"] - la) < d and abs((r["lon"] - lo + 540) % 360 - 180) < dx]
+    return {"now": int(time.time()), "items": compact(recs, kind), "partial": bool(near)}
 
 
 def find(obj_id):
