@@ -312,6 +312,10 @@ addEventListener('pageshow', e => { if (e.persisted) wake(); });
 // ------------------------------------------------------------------ navi del mondo: Open Waters AIS (uso non commerciale, senza chiave)
 // Si chiede solo la zona inquadrata (al massimo 100 gradi quadrati), poi gli aggiornamenti arrivano da un unico collegamento.
 const sea = {box: null, at: 0, ws: null, asked: 0, busy: false, fresh: new Map()};
+// molte navi trasmettono destinazioni vuote o arrivi di mesi fa: meglio niente che un dato sbagliato
+const cleanDest = d => /[a-z]{2}/i.test(d || '') ? d.trim() : undefined;
+const soon = e => { const m = /^(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(e || ''); if (!m) return undefined; const n = new Date();
+  for (const y of [n.getUTCFullYear(), n.getUTCFullYear()+1]){ const d = (Date.UTC(y, m[1]-1, m[2], m[3], m[4]) - n)/864e5; if (d > -1 && d < 45) return `${m[2]}/${m[1]} ${m[3]}:${m[4]}`; } return undefined; };
 const okH = h => h != null && h < 360 ? h : null;
 function seaPut(id, d){
   const r = recs.get(id) || {id, kind:'ship', src:'Open Waters AIS · AISHub', mmsi:+id, name:'', spd:0, hdg:null};
@@ -335,7 +339,7 @@ export async function seaView(lat, lon, half){
     sea.box = {lat, lon, h, w}; net.direct.sea = {ok: Date.now()}; net.lastOk = Date.now();
     for (const f of j.features || []){ const p = f.properties, c = f.geometry?.coordinates; if (!c) continue;
       seaPut(String(p.mmsi), {lat:c[1], lon:c[0], spd:p.sog != null && p.sog < 102 ? p.sog*.514444 : 0, hdg:okH(p.cog) ?? okH(p.heading), t:ts(p.position_at), name:p.name?.trim(),
-        shipType:p.type, imo:p.imo, callsign:p.callsign, dest:p.destination?.trim(), eta:p.eta, navStat:p.nav_status, draught:p.draught, trueHdg:okH(p.heading) ?? undefined,
+        shipType:p.type, imo:p.imo, callsign:p.callsign, dest:cleanDest(p.destination), eta:soon(p.eta), navStat:p.nav_status, draught:p.draught, trueHdg:okH(p.heading) ?? undefined,
         dims: p.length ? [p.to_bow ?? p.length, p.to_stern ?? 0, p.to_port ?? p.beam, p.to_starboard ?? 0] : undefined}); }
     seaStream(box);
   }catch(e){ net.direct.sea = {ok: net.direct.sea?.ok || 0, error: String(e.message || e)}; if (e.status === 429) sea.at = Date.now() + 30000; }
@@ -349,7 +353,7 @@ function seaStream(box){
     if (document.hidden || Date.now() - sea.asked > 60000) return ws.close();      // nessuno guarda: si stacca
     try{ const e = JSON.parse(ev.data), m = e.message || {}; if (e.type !== 'event' || !e.mmsi) return;
       if (/Position/.test(e.msg_type) && e.lat != null) seaPut(String(e.mmsi), {lat:e.lat, lon:e.lon, spd:m.Sog != null && m.Sog < 102 ? m.Sog*.514444 : undefined, hdg:okH(m.Cog) ?? undefined, navStat:m.NavigationalStatus, trueHdg:okH(m.TrueHeading) ?? undefined, t:ts(e.position_at || e.time)});
-      else if (e.msg_type === 'ShipStaticData' && recs.has(String(e.mmsi))) seaPut(String(e.mmsi), {name:m.Name?.trim(), shipType:m.Type, dest:m.Destination?.trim()});
+      else if (e.msg_type === 'ShipStaticData' && recs.has(String(e.mmsi))) seaPut(String(e.mmsi), {name:m.Name?.trim(), shipType:m.Type, dest:cleanDest(m.Destination)});
     }catch(err){} };
   ws.onclose = () => { if (sea.ws === ws){ sea.ws = null; if (sea.box) sea.at = Math.min(sea.at, Date.now() - 54e4); } };   // se cade, si richiede la zona entro un minuto
 }
