@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { api, net, every, wake, imgUrls, setServer, probe, seaView, seaItems, seaShip } from './net.js';
+import { api, net, every, wake, imgUrls, setServer, probe, seaView, seaItems, seaShip, stationList } from './net.js';
 import { openSky, skyOpen, look, cardinal } from './sky.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
@@ -23,6 +23,8 @@ const KINDS = {
     subs:{salita:['In salita','#f2f2f2'], discesa:['In discesa','#ffb3c1'], atterrati:['Atterrati','#8d8d8d']}},
   airport:{group:'Mezzi', event:true, name:'Aeroporti', icon:'🛫', shape:10, scale:.55, note:'Clicca per arrivi e partenze live',
     subs:{grandi:['Grandi','#e8d9a8'], medi:['Medi','#a99f84']}},
+  station:{group:'Mezzi', event:true, name:'Stazioni italiane', icon:'🚉', shape:12, scale:.6, note:'Tocca una stazione per partenze e arrivi',
+    subs:{principali:['Principali','#ff8f8f'], altre:['Altre, da vicino','#c98a8a']}},
   wx:{group:'Meteo', overlay:true, name:'Mappe meteo', icon:'☁', note:'Strati sopra il globo',
     subs:{nuvole:['Nuvole','#ffffff'], radar:['Radar pioggia','#4da3ff'], precip:['Pioggia da satellite','#5ad1ff'],
           temp:['Temperatura','#ff9b4d'], vento:['Vento','#9ef0c8']}},
@@ -216,7 +218,8 @@ const pmat = new THREE.ShaderMaterial({
       if (s<9.5) // razzo
         return (ax<.2 && p.y>-.55 && p.y<.55) || (p.y>=.55 && p.y<.97 && ax<.2*(.97-p.y)/.42) || (p.y<-.2 && p.y>-.9 && ax<.2+(-.2-p.y)*.55);
       if (s<10.5) return ax<.62 && ay<.62;                       // aeroporto
-      return (ax*ay<.035 && r<.98) || r<.22;                      // fulmine (stella)
+      if (s<11.5) return (ax*ay<.035 && r<.98) || r<.22;          // fulmine (stella)
+      return (r>.55 && r<.9) || r<.28;                           // stazione
     }
     void main(){
       vec2 p=gl_PointCoord*2.-1.; p.y=-p.y;
@@ -587,6 +590,12 @@ function placeMatch(o, mode = placeF.mode){
   o._pm = [key, bucket, ok];
   return ok;
 }
+// stazioni di quel posto: "Bergamo" -> Bergamo, Bergamo Ospedale; prima il nome esatto e le principali
+function findStations(q){
+  const n = norm(q).replace(/['’]/g,' ').trim(); if (n.length < 3) return [];
+  const rank = o => (norm(o.name) === n ? 0 : 2) + (o.sub === 'principali' ? 0 : 1);
+  return stations.filter(o => { const s = norm(o.name).replace(/['’]/g,' '); return s === n || s.startsWith(n+' ') || s.startsWith(n+'-'); }).sort((a,b) => rank(a)-rank(b) || a.name.length-b.name.length);
+}
 function findPlace(q){
   // un aeroporto o una stazione che corrisponde: serve per sapere se è un luogo e dove volare
   for (const [icao, a] of Object.entries(routeAps)){
@@ -597,6 +606,7 @@ function findPlace(q){
     return {lat:o.lat, lon:o.lon, label:o.city || o.name};
   for (const o of objs.values()) if (o.kind === 'train' && (placeTextMatch(o.from, q) || placeTextMatch(o.to, q)))
     return {lat:null, lon:null, label:q};
+  const st = findStations(q)[0]; if (st) return {lat:st.lat, lon:st.lon, label:st.name};
   for (const a of Object.values(routeAps)) if (norm(ccName(a[3])) === norm(q)) return {lat:null, lon:null, label:ccName(a[3])};
   return null;
 }
@@ -633,7 +643,8 @@ function renderPlace(){
   else list.sort((a,b) => (b.dep ?? 0) - (a.dep ?? 0));
   const nA = l => l.filter(o=>o.kind==='air').length, nT = l => l.filter(o=>o.kind==='train').length;
   const cnt = l => `${nA(l)} ✈ · ${nT(l)} 🚆`;
-  box.innerHTML = `<div class="pltabs">
+  const sts = findStations(placeF.q).slice(0, 4);
+  box.innerHTML = `${sts.length ? `<div class="plst">${sts.map(s => `<button class="tg" data-st="${esc(s.key)}" type="button">🚉 ${esc(s.name)}</button>`).join('')}</div>` : ''}<div class="pltabs">
       <button class="tg ${placeF.mode!=='to'?'on':''}" data-m="from" type="button">Partiti da qui <em>${cnt(rows.from)}</em></button>
       <button class="tg ${placeF.mode==='to'?'on':''}" data-m="to" type="button">Diretti qui <em>${cnt(rows.to)}</em></button>
     </div>
@@ -643,6 +654,7 @@ function renderPlace(){
       <span class="r">${x.state && x.state!=='in volo' ? esc(x.state) : (x.dep ? 'part. '+hm(x.dep) : '')}${x.arr ? ' · arr. '+hm(x.arr) : ''}</span></div>`).join('')}</div>`
       : `<p class="afhint">In questo momento nessun aereo o treno ${placeF.mode==='to' ? 'diretto qui' : 'partito da qui'} è in viaggio.</p>`}
     <p class="afhint">Sul globo restano solo questi mezzi. Aerei: tratta nota per circa 3 voli su 4, orari stimati. Treni: Italia, USA/Canada e Norvegia.</p>`;
+  box.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { const s = objs.get(b.dataset.st); if (s){ select(s); flyTo(s.lat, s.lon, 1.05); } });
   box.querySelectorAll('.pltabs .tg').forEach(b => b.onclick = () => { placeF.mode = b.dataset.m; placeF.ver++; renderPlace(); rebuild(); });
   box.querySelectorAll('.afitem').forEach(r => r.onclick = () => { const o = objs.get(r.dataset.key);
     if (o){ select(o); flyTo(o.cl ?? o.lat, o.co ?? o.lon, o.kind==='air' ? 1.45 : 1.22); } });
@@ -675,11 +687,14 @@ function isShown(o){
   if (o === selected) return true;
   // ricerca per luogo: mostra aerei e treni di quel luogo anche se il loro strato è spento
   if (placeF.q && KINDS[o.kind].vehicle) return (o.kind === 'air' || o.kind === 'train') && placeMatch(o);
+  if (o.sub === 'altre' && o.kind === 'station' && !stationsNear) return false;
   if (!(f.on && f.subs[o.sub] !== false && !(o.kind==='sat' && (o.bad || o.cl==null)))) return false;
   return !(o.kind === 'air' && airFilterOn() && !matchFlight(o));
 }
 const counts = {};
+let stationsNear = false;   // le stazioni minori sono tremila: solo da vicino
 function rebuild(){
+  stationsNear = camera.position.length() < 1.065;
   const ts = nowSrc();
   let i = 0; drawList = [];
   for (const k in KINDS){ counts[k] = {all:0, subs:{}}; }
@@ -815,7 +830,7 @@ function pick(x, y, maxD=16){
   for (const o of drawList){
     const s = screenOf(o); if (!s) continue;
     let d=(s[0]-x)**2+(s[1]-y)**2;
-    if (o.kind==='airport' || o.kind==='lightning') d *= 3;   // a parità di distanza vince il mezzo
+    if (o.kind==='airport' || o.kind==='lightning' || o.kind==='station') d *= 3;   // a parità di distanza vince il mezzo
     if (d<bd){ bd=d; best=o; }
   }
   return best;
@@ -841,6 +856,7 @@ function updateLabels(){
     if (o.kind === 'lightning') continue;
     const vip = (o.kind==='sat' && o.sub==='stations') || o.kind==='cyclone' || (o.kind==='launch' && o.sub==='imminenti') || (o.kind==='quake' && o.mag >= 5.5) || o.fav;
     if (o.kind==='airport' && dist > 1.4 && !vip) continue;
+    if (o.kind==='station' && dist > (o.sub==='principali' ? 1.25 : 1.06)) continue;
     if (opt.labels && (dist < 1.75 || vip)) cand.push([(s[0]-cx)**2+(s[1]-cy)**2 - (vip?1e9:0), o, s]);
   }
   $('sView').textContent = fmt(visible);
@@ -961,12 +977,13 @@ function computeOrbit(o){
   orbitPts = pts;
 }
 
+let fromStation = null;   // la stazione dal cui tabellone si è aperto un treno
 let pageBack = null;   // su telefono la scheda prende il posto del pannello; chiudendola il pannello torna
 function openPageSilent(){ page = null; $('sheet').hidden = true; document.body.classList.remove('sheet-open'); document.querySelectorAll('#nav button').forEach(b => b.classList.remove('on')); }
 async function select(p){
   lastVis = 0;
   selected = p; routeInfo = null; extra = null; trail = []; follow = false; routeFor = null; orbitPts = null;
-  clearInterval(liveTimer);
+  clearInterval(liveTimer); fromStation = null;
   document.body.classList.toggle('detail-open', !!p);
   if (!p){ detail.classList.remove('show'); updateViewOffset(); clearRoute(); pmat.uniforms.uDim.value = 0; rebuild(); return; }
   detail.classList.add('show'); updateViewOffset();
@@ -989,6 +1006,7 @@ async function select(p){
     tick(); liveTimer = setInterval(tick, 5000);
   } else if (KINDS[p.kind].event){
     if (p.kind === 'airport'){ const t = () => { if (selected?.key===key) pollRegion(p.lat, p.lon); }; t(); liveTimer = setInterval(t, 6000); }
+    if (p.kind === 'station') liveTimer = openBoard(p);
     if (p.kind === 'event' && p.track?.length > 1) trail = p.track.map(([a,o])=>[a,o,0]);
     rebuild();
   } else if (p.kind === 'sat'){
@@ -1081,7 +1099,7 @@ function delayBadge(min){
 }
 function header(o, title, subtitle, extraBadges=''){
   const K = KINDS[o.kind], color = KINDS[o.kind].subs[o.sub]?.[1] || '#fff';
-  return `<div class="dh"><div class="kindtag" style="color:${color}">${K.icon} ${esc(K.subs[o.sub]?.[0] || K.name)}</div>
+  return `<div class="dh"><div class="kindtag" style="color:${color}">${K.icon} ${esc(o.kind === 'station' ? 'Stazione' : K.subs[o.sub]?.[0] || K.name)}</div>
     <div class="cs">${esc(title)}</div><div class="airline">${esc(subtitle||'')}</div>
     <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${K.event ? '' : liveBadge(o)}${extraBadges}</div>
     ${K.vehicle ? `<button class="star ${isFav(o)?'on':''}" id="xStar" title="Preferito: avvisami quando arriva">★</button>` : ''}
@@ -1090,7 +1108,7 @@ function header(o, title, subtitle, extraBadges=''){
 const cell = (label, val, sub) => `<div><span>${label}</span><b>${val==null||val===''?'—':val}</b>${sub?`<span>${sub}</span>`:''}</div>`;
 function buttons(o, links=''){
   return `<div class="btnrow"><button class="tg" id="bCenter">Centra</button>
-    <button class="tg ${follow?'on':''}" id="bFollow">${follow?'Seguendo…':'Segui'}</button>${o.kind !== 'lightning' ? '<button class="tg" id="bShare">Condividi</button>' : ''}${links}</div>`;
+    ${o.kind === 'station' ? '' : `<button class="tg ${follow?'on':''}" id="bFollow">${follow?'Seguendo…':'Segui'}</button>`}${o.kind !== 'lightning' ? '<button class="tg" id="bShare">Condividi</button>' : ''}${links}</div>`;
 }
 function stopsList(stops){
   if (!stops?.length) return '';
@@ -1170,6 +1188,7 @@ function renderTrain(p){
       ${cell('Prossima fermata', esc(x.next))}${cell('Arrivo previsto', x.nextEta ? hhmm(x.nextEta) : null)}
       ${cell('Stato', esc(STATUS[x.status] || x.state))}${cell('Fonte', esc(x.src))}
       ${x.last ? cell('Ultimo rilevamento', esc(x.last), x.lastAt ? hhmm(x.lastAt*1000) : '') : ''}</div></div>`
+    + (fromStation ? `<div class="btnrow"><button class="tg" id="bBoard">← Tabellone di ${esc(fromStation.name)}</button></div>` : '')
     + stopsList(x.stops) + buttons(p, x.sub==='italia' || p.sub==='italia' ? `<a class="tg" href="http://www.viaggiatreno.it/infomobilita/index.jsp" target="_blank" rel="noopener">ViaggiaTreno</a>` : '');
 }
 function renderTransit(p){
@@ -1304,8 +1323,59 @@ function renderAirport(p){
     + buttons(p, `<a class="tg" href="https://www.flightradar24.com/airport/${esc(p.iata.toLowerCase())}" target="_blank" rel="noopener">Tabellone completo</a>`);
 }
 
+// ------------------------------------------------------------------ tabellone delle stazioni italiane (ViaggiaTreno, dal server)
+const board = {side:'partenze', id:null, data:{}, error:'', busy:false, tried:0};
+const romeTime = t => new Date(t).toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit', timeZone:'Europe/Rome'});
+function openBoard(p){
+  if (board.id !== p.id) Object.assign(board, {id:p.id, side:'partenze', data:{}});
+  board.error = ''; loadBoard();
+  // di norma ogni 45 secondi, ogni 6 se il tabellone non è ancora arrivato (server che si sveglia)
+  return setInterval(() => { if (!document.hidden && Date.now() - board.tried > (board.error ? 6000 : 45000)) loadBoard(); }, 2000);
+}
+async function loadBoard(){
+  const {id, side} = board, key = id+side;
+  if (board.busy === key) return;
+  board.busy = key; board.tried = Date.now();
+  let error = ''; const first = !board.data[side];
+  try{ const j = await api(`/api/station/${id}/${side}`, {timeout:25000}); if (board.id === id) board.data[side] = j; }
+  catch(e){ error = net.up === false ? 'sleep' : e.status === 404 ? 'old' : 'source'; }
+  if (board.busy === key) board.busy = false;
+  if (board.id !== id || board.side !== side) return;
+  board.error = error; if (selected?.kind === 'station') renderDetail(first);
+}
+function renderStation(p){
+  const dep = board.side === 'partenze', d = board.id === p.id ? board.data[board.side] : null;
+  const fail = {sleep:'Sto svegliando il server: ci vuole circa un minuto, poi il tabellone compare da solo.', old:'Il tabellone non è ancora attivo sul server.',
+    source:'ViaggiaTreno in questo momento non risponde. Riprovo da solo.'}[board.error];
+  const row = r => { const late = r.late > 0 && r.alert !== 'sop';
+    const note = r.alert === 'sop' ? '<em class="bad">Soppresso</em>' : [r.st === 'gone' ? (dep ? 'Partito' : 'Arrivato') : r.st === 'in' ? '<em class="ok">In stazione</em>' : '',
+      late ? `<em class="${r.late >= 5 ? 'bad' : 'warnc'}">+${fmt(r.late)} min</em>` : r.late < 0 ? `<em class="ok">${fmt(r.late)} min</em>` : r.st === 'wait' || r.late == null ? '' : 'In orario',
+      r.alert === 'var' ? '<em class="warnc">Variato</em>' : ''].filter(Boolean).join(' · ');
+    return `<tr ${r.id ? `data-train="${esc(r.id)}"` : ''} class="${r.alert === 'sop' ? 'sop' : r.st === 'gone' ? 'gone' : ''}"><td class="bt">${romeTime(r.t)}</td>
+      <td class="bd"><b>${esc(r.to || '—')}</b><small>${esc(r.n)}${note ? ' · '+note : ''}</small></td>
+      <td class="bp ${r.moved ? 'moved' : r.sure ? 'sure' : ''}">${r.plat ? `<small>${r.moved ? 'cambio' : 'bin.'}</small>${esc(r.plat)}` : ''}</td></tr>`; };
+  return header(p, p.name, '', d ? `<span class="badge ${Date.now()/1000 - d.at > 180 ? 'est' : ''}">Aggiornato alle ${romeTime(d.at*1000)}</span>` : '')
+    + `<div class="sec"><div class="pltabs"><button class="tg ${dep?'on':''}" data-side="partenze" type="button">Partenze</button><button class="tg ${dep?'':'on'}" data-side="arrivi" type="button">Arrivi</button></div>
+      ${fail && !(d && board.error === 'source') ? `<p class="warn">${fail}</p>` : ''}
+      ${d ? (d.rows.length ? `<table class="tbl board">${d.rows.map(row).join('')}</table>` : `<p class="afhint">Nessun treno ${dep ? 'in partenza' : 'in arrivo'} nelle prossime ore.</p>`) : fail ? '' : '<p class="afhint">Leggo il tabellone…</p>'}
+      <p class="afhint">Ora italiana. Tocca un treno per seguirlo sul globo. Binario in evidenza: confermato. Dati ViaggiaTreno: in stazione fai sempre fede agli annunci.</p></div>` + buttons(p);
+}
+async function openBoardTrain(p, id){
+  const r = board.data[board.side]?.rows.find(x => x.id === id); if (!r) return;
+  if (r.alert === 'sop') return toast(`<b>${esc(r.n)}</b> è soppresso.`, null, 5000);
+  let j; try{ j = await api('/api/train/'+id, {timeout:25000}); }catch(e){}
+  if (selected !== p) return;                          // nel frattempo hai aperto altro
+  if (j?.state === 'run'){
+    const x = j.rec, o = getObj('train', x.id);
+    Object.assign(o, {sub:x.sub, lat:x.lat, lon:x.lon, spd:x.spd, hdg:x.hdg, t:x.t, name:x.name, from:x.from, to:x.to, depT:x.depT, arrT:x.arrT, delay:x.delay, seen:Date.now()});
+    select(o); extra = x; fromStation = p; follow = true; flyTo(o.lat, o.lon, 1.15); return renderDetail(true);
+  }
+  toast(j?.state === 'wait' ? `<b>${esc(r.n)}</b> non è ancora partito${j.dep ? `: lascia ${esc(j.from || 'la prima stazione')} alle ${romeTime(j.dep)}` : ''}. Sul globo compare dopo la partenza.`
+    : j?.state === 'done' ? `<b>${esc(r.n)}</b> ha già finito la corsa.` : `Non riesco a trovare <b>${esc(r.n)}</b> sulla mappa adesso.`, null, 7000);
+}
+
 const RENDER = {air:renderAir, ship:renderShip, train:renderTrain, transit:renderTransit, sat:renderSat, balloon:renderBalloon,
-  quake:renderQuake, event:renderEvent, cyclone:renderCyclone, tornado:renderTornado, lightning:renderLightning, launch:renderLaunch, airport:renderAirport};
+  quake:renderQuake, event:renderEvent, cyclone:renderCyclone, tornado:renderTornado, lightning:renderLightning, launch:renderLaunch, airport:renderAirport, station:renderStation};
 let detailHtml = '', detailKey = null;
 function renderDetail(force){
   const p = selected; if (!p) return;
@@ -1320,9 +1390,12 @@ function renderDetail(force){
   const st = $('xStar'); if (st) st.onclick = () => toggleFav(p);
   const sm = $('bSetMe'); if (sm) sm.onclick = () => locateMe(() => renderDetail(true));
   detail.querySelectorAll('tr[data-key]').forEach(tr => tr.onclick = () => { const o = objs.get(tr.dataset.key); if (o){ select(o); flyTo(o.cl, o.co, 1.35); } });
+  detail.querySelectorAll('[data-side]').forEach(b => b.onclick = () => { board.side = b.dataset.side; loadBoard(); renderDetail(true); });
+  detail.querySelectorAll('tr[data-train]').forEach(tr => tr.onclick = () => openBoardTrain(p, tr.dataset.train));
+  if ($('bBoard')) $('bBoard').onclick = () => { const s = fromStation; select(s); flyTo(s.lat, s.lon, 1.05); };
   if ($('bShare')) $('bShare').onclick = () => share(p);
-  $('bCenter').onclick = ()=>flyTo(p.cl, p.co, p.kind==='sat' ? radiusOf(p)+1.2 : (p.kind==='air'?1.35:p.kind==='cyclone'?1.6:1.22));
-  $('bFollow').onclick = ()=>{ follow=!follow; if (follow) flyTo(p.cl,p.co, p.kind==='sat' ? radiusOf(p)+1.2 : Math.min(camera.position.length(), p.kind==='air'?1.5:1.22)); renderDetail(true); };
+  $('bCenter').onclick = ()=>flyTo(p.cl, p.co, p.kind==='sat' ? radiusOf(p)+1.2 : (p.kind==='air'?1.35:p.kind==='cyclone'?1.6:p.kind==='station'?1.05:1.22));
+  if ($('bFollow')) $('bFollow').onclick = ()=>{ follow=!follow; if (follow) flyTo(p.cl,p.co, p.kind==='sat' ? radiusOf(p)+1.2 : Math.min(camera.position.length(), p.kind==='air'?1.5:1.22)); renderDetail(true); };
 }
 
 // ------------------------------------------------------------------ eventi: terremoti, incendi, cicloni, tornado, fulmini, lanci, aeroporti
@@ -1336,6 +1409,7 @@ function syncKind(kind, items, keep){
   for (const it of items){ const o = getObj(kind, it.id); Object.assign(o, {spd:0, hdg:null}, it); seen.add(o.key); }
   if (!keep) for (const [k,o] of objs) if (o.kind===kind && !seen.has(k) && o!==selected) objs.delete(k);
 }
+let stations = [];
 const evData = { cyclones:[], tornado:{alerts:[], reports:[]} };
 let lastStrike = 0;
 const EVENT_POLL = {
@@ -1403,8 +1477,15 @@ const EVENT_POLL = {
       syncKind('airport', j.map(([iata,icao,name,lat,lon,city,cc,big])=>({id:iata, iata, icao, name, lat, lon, city, cc, sub:big?'grandi':'medi'})), true);
     }catch(e){}
   },
+  async station(){                                   // sempre, anche a strato spento: serve alla ricerca
+    if (stations.length) return;
+    try{ const j = await stationList();
+      syncKind('station', j.map(([id,name,lat,lon,big]) => ({id, name, lat, lon, sub:big?'principali':'altre', size:big?1:.75})), true);
+      stations = [...objs.values()].filter(o => o.kind === 'station'); rebuild();
+    }catch(e){}
+  },
 };
-const EVENT_EVERY = {quake:120, event:1800, cyclone:900, tornado:120, lightning:4, launch:600, airport:0};
+const EVENT_EVERY = {station:30, quake:120, event:1800, cyclone:900, tornado:120, lightning:4, launch:600, airport:0};
 for (const k in EVENT_POLL) every((EVENT_EVERY[k] || 600)*1000, EVENT_POLL[k]);
 
 // ------------------------------------------------------------------ strati meteo sopra il globo
@@ -1936,7 +2017,7 @@ async function openShared(){
   while (run === sharedRun && Date.now() - t0 < limit){
     const o = objs.get(k + ':' + id);
     if (o && (o.lat != null || o.cl != null)){
-      wait.remove(); select(o); flyTo(o.cl ?? o.lat, o.co ?? o.lon, k === 'sat' ? radiusOf(o)+1.2 : k === 'air' ? 1.4 : 1.2);
+      wait.remove(); select(o); flyTo(o.cl ?? o.lat, o.co ?? o.lon, k === 'sat' ? radiusOf(o)+1.2 : k === 'air' ? 1.4 : k === 'station' ? 1.05 : 1.2);
       if (KINDS[k].vehicle && k !== 'sat') setTimeout(() => { if (selected === o){ follow = true; renderDetail(true); } }, 1600);
       return;
     }

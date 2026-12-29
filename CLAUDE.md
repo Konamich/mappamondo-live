@@ -36,12 +36,10 @@ Provare sempre: server spento e riacceso con l'app aperta, ricerca di un luogo, 
 
 Confermato su un telefono vero: "Punta il cielo". Non ancora misurato: il risveglio del server dopo una pausa.
 
-**In lavorazione: tabellone delle stazioni italiane.** Niente ancora scritto, solo la fonte verificata:
+**Tabellone delle stazioni italiane** (versione 2.7.0). Provato solo con risposte finte di ViaggiaTreno, nella forma documentata: da ricontrollare con dati veri dopo l'aggiornamento del server.
 
-- `/partenze/{codice}/{data}` e `/arrivi/{codice}/{data}` con `extra.vt_get`; la data è quella usata in `ItalyTrains.discover`.
-- Campi utili: `compNumeroTreno`, `destinazione` o `origine`, `orarioPartenza` o `orarioArrivo` (ms), `ritardo` (può mancare), `binarioEffettivoPartenzaDescrizione` e `binarioProgrammatoPartenzaDescrizione` (o `…Arrivo…`), `inStazione`, `nonPartito`, `provvedimento` (0 = regolare; altri valori = variazione o soppressione, da verificare).
-- Il treno sulla mappa ha id `it{codOrigine}-{numeroTreno}-{dataPartenzaTreno}`.
-- Stazioni con coordinate in `server/data/it-stations.json` (3.179, di cui 37 principali). Esempi: Bergamo `S01529`, Milano Centrale `S01700`.
-- Idea: stazioni principali sempre visibili, le altre da vicino; toccandone una, due schede Partenze e Arrivi con orario, ritardo, binario; toccando un treno lo si segue sul globo. Pulsante anche nei risultati della ricerca per luogo. Cache di circa 45 secondi sul server.
+- Server: `/api/station/{codice}/{partenze|arrivi}` (cache 45 s) e `/api/train/{id}` (cerca un treno anche se non passa dalle stazioni principali), in `ItalyTrains.board` e `ItalyTrains.lookup`.
+- App: tipo `station`, `renderStation` e `openBoardTrain` in `web/app.js`. `web/data/stations.json` viene da `server/data/it-stations.json`, tolti bivi e coordinate sbagliate.
+- `provvedimento`: 0 regolare, 1 soppresso, altri valori variato (fonte: documentazione non ufficiale, github.com/MarcoBuster/railway-opendata). Partito, arrivato o in stazione si legge da `compInStazionePartenza` e `compInStazioneArrivo`; il testo "in stazione" è supposto.
 
 Le altre idee sono in `PROPOSTE.md`.
