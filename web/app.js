@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { api, net, every, wake, imgUrls, setServer, probe, seaView, seaItems, seaShip } from './net.js';
+import { openSky, skyOpen, look, cardinal } from './sky.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
@@ -1869,10 +1870,12 @@ function renderNow(){
   const row = (r,i) => `<button class="nrow" type="button" data-i="${i}"><i>${r.i}</i><span><b>${esc(r.t)}</b><small>${esc(r.d)}</small></span></button>`;
   const noAir = !counts.air?.all && net.up === false;
   $('p-now').innerHTML = `${noAir ? `<p class="warn">${net.cloud && Date.now()-net.bootAt < 150000 ? 'Sto svegliando il server degli aerei: ci vuole circa un minuto. Il resto è già in diretta.' : 'Gli aerei passano dal server, che ora non risponde. Riprovo da solo; il resto è in diretta.'}</p>` : ''}
+    <button class="tg wide on" id="nowSky" type="button">🔭 Punta il cielo: che aereo è quello?</button>
     <h3 class="lgroup">Vicino a te</h3>${me ? (mine.map(row).join('') || '<p class="afhint">Niente di rilevante nei dintorni adesso.</p>') : '<button class="tg wide" id="nowMe" type="button">📍 Usa la mia posizione</button><p class="afhint">Ti dico quali aerei hai sopra, i temporali in arrivo e quando passa la Stazione spaziale. La posizione resta sul tuo telefono.</p>'}
     <h3 class="lgroup">Nel mondo</h3>${world.map((r,i) => row(r, i+mine.length)).join('') || '<p class="afhint">Sto raccogliendo i dati…</p>'}`;
 }
 $('p-now').addEventListener('click', e => {
+  if (e.target.closest('#nowSky')) return startSky();
   if (e.target.closest('#nowMe')) return locateMe(() => renderNow());
   const r = nowRows[e.target.closest('.nrow')?.dataset.i]; if (!r?.o) return;
   select(r.o); flyTo(r.o.cl ?? r.o.lat, r.o.co ?? r.o.lon, r.o.kind==='sat' ? radiusOf(r.o)+1.2 : r.o.kind==='air' ? 1.35 : 1.5);
@@ -1890,6 +1893,33 @@ async function share(o){
   try{ if (navigator.share){ await navigator.share({title:'Mappamondo Live', text, url}); return; } }catch(e){ if (e.name === 'AbortError') return; }
   try{ await navigator.clipboard.writeText(`${text}\n${url}`); toast('Link copiato: incollalo dove vuoi.', null, 4000); }
   catch(e){ toast(`Copia questo link:<br><input readonly value="${esc(url)}" style="width:100%;margin-top:6px" onclick="this.select();event.stopPropagation()">`, null, 20000); }
+}
+// ------------------------------------------------------------------ punta il cielo
+function startSky(){
+  openSky({ esc, toast,
+    setMe: p => { me = {lat:p.lat, lon:p.lon}; try{ localStorage.setItem('globe-me', JSON.stringify(me)); }catch(e){} drawMe(); flyTo(p.lat, p.lon, 1.15); },
+    refresh: p => pollRegion(p.lat, p.lon, 70),
+    sun: p => { const s = sunVec(new Date()); return look(p, Math.asin(s[2])*R2D, Math.atan2(s[1], s[0])*R2D, 1.496e11); },
+    objects: p => {
+      const out = [];
+      for (const o of objs.values()){
+        if (o.kind === 'air' && !o.ground && o.lat != null && nowSrc()-(o.t||0) < 90 && Math.abs(o.lat-p.lat) < 1.6 && Math.abs(o.lon-p.lon) < 2.6){
+          const now = () => { const [la, lo] = currentPos(o); return look(p, la, lo, o.alt||0); }, l = now();
+          if (l.el > 1.5 && l.dist < 130000) out.push({o, kind:'air', name:o.cs || o.reg || o.id.toUpperCase(), now, ...l});
+        } else if (o.kind === 'sat' && o.sub === 'stations' && o.satrec && /ISS \(ZARYA\)|TIANHE/.test(o.name)){
+          const now = () => { const s = satState(o, new Date()); return s ? look(p, s.lat, s.lon, s.altKm*1000) : {el:-90, az:0, dist:1e9, v:[0,0,-1]}; }, l = now();
+          if (l.el > 0) out.push({o, kind:'sat', name: /ISS/.test(o.name) ? 'Stazione spaziale' : 'Stazione cinese', now, ...l});
+        }
+      }
+      return out.sort((a,b) => a.dist-b.dist).slice(0, 60);
+    },
+    describe: (o, l) => {
+      if (o.kind === 'sat') return `<b>🛰 ${/ISS/.test(o.name) ? 'Stazione spaziale internazionale' : 'Stazione spaziale cinese'}</b><small>A ${fmt(l.dist/1000)} km, corre a ${fmt((o.vel||7.6)*3600)} km/h · tocca per i dettagli</small>`;
+      const r = routeOf(o), t = flightTimes(o, r);
+      return `<b>✈ ${esc(o.cs || o.reg || o.id.toUpperCase())}${r ? ` · ${esc(r.o.city || r.o.iata)} → ${esc(r.d.city || r.d.iata)}` : ''}</b><small>${[o.desc || o.type, `quota ${fmt(o.alt)} m`, `${fmt((o.spd||0)*3.6)} km/h`, `a ${fmt(l.dist/1000)} km da te`, t.arr ? 'arriva ~'+hm(t.arr) : ''].filter(Boolean).map(esc).join(' · ')}</small>`;
+    },
+    pick: (o, close) => { close(); openPage(null); select(o); flyTo(o.cl ?? o.lat, o.co ?? o.lon, o.kind === 'sat' ? radiusOf(o)+1.2 : 1.3); },
+  });
 }
 let sharedRun = 0;
 async function openShared(){
@@ -2009,6 +2039,7 @@ const lastCam = new THREE.Vector3(); let frames = 0, slow = 0, lastT = 0, lastFr
 function animate(now){
   requestAnimationFrame(animate);
   lastFrame = performance.now();
+  if (skyOpen()) return;   // il globo è coperto: non sprecare batteria
   const dist = camera.position.length();
   controls.rotateSpeed = Math.max(0.03, Math.min(1, (dist-1)*0.45));
   controls.zoomSpeed = Math.max(0.3, Math.min(1.2, (dist-1)));
