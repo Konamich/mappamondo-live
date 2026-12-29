@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mappamondo">
+<meta name="theme-color" content="#03060d">
+<title>Mappamondo Live</title>
+<link rel="stylesheet" href="app.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="description" content="Aerei, navi, treni, satelliti, meteo e terremoti in diretta su un globo 3D.">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js", "three/addons/": "./vendor/addons/" } }
+</script>
+<script src="vendor/topojson-client.min.js"></script>
+<script src="vendor/satellite.min.js"></script>
+</head>
+<body>
+<div id="globe"></div>
+<div id="labels"></div>
+<div id="tip"></div>
+
+<div id="ui">
+  <header id="top" class="panel">
+    <div class="tbar">
+      <input type="search" id="q" placeholder="Cerca luogo, volo, treno…" aria-label="Cerca un luogo, un volo o un treno" enterkeyhint="search" autocomplete="off">
+      <button id="live" type="button" aria-label="Stato dei dati"><i></i><b id="sTotal">…</b></button>
+    </div>
+    <div id="quick" role="group" aria-label="Accendi o spegni gli strati"></div>
+  </header>
+  <nav id="nav" class="panel" aria-label="Sezioni">
+    <button data-p="now" type="button"><i>⚡</i>Adesso</button>
+    <button data-p="layers" type="button"><i>☰</i>Strati</button>
+    <button data-p="fav" type="button"><i>★</i>Preferiti</button>
+    <button data-p="more" type="button"><i>⚙</i>Altro</button>
+  </nav>
+  <section id="sheet" class="panel" hidden>
+    <div class="shead"><b id="sheetT"></b><button id="sheetX" type="button" aria-label="Chiudi">✕</button></div>
+    <div id="sbody">
+      <div class="page" id="p-now"></div>
+      <div class="page" id="p-place"><div id="placeBox"></div></div>
+      <div class="page" id="p-layers"><div class="layers" id="layers"></div></div>
+      <div class="page" id="p-fav"><div id="favs"></div></div>
+      <div class="page" id="p-more">
+        <div class="toggles">
+          <button class="tg" data-k="labels">Codici sulla mappa</button>
+          <button class="tg on" data-k="borders">Confini</button>
+          <button class="tg on" data-k="night">Giorno/notte</button>
+          <button class="tg" data-k="altColor">Aerei per altitudine</button>
+          <button class="tg" data-k="rotate">Rotazione</button>
+          <button class="tg" id="bReplay">⏪ Replay</button>
+          <button class="tg" id="bMe">📍 La mia posizione</button>
+        </div>
+        <div class="legend" id="legend"><div class="bar"></div>
+          <div class="ticks"><span>a terra</span><span>3k</span><span>6k</span><span>9k</span><span>12k m</span></div></div>
+        <div id="install"></div>
+        <h3 class="lgroup">Dati</h3>
+        <div id="health"></div>
+        <label class="srv" for="srvUrl">Indirizzo del server <small>(vuoto = questo sito)</small></label>
+        <div class="keyrow"><input type="url" id="srvUrl" placeholder="https://…" autocapitalize="off" autocomplete="off"><button class="tg" id="srvSave" type="button">Salva</button></div>
+        <div class="src" id="src"></div>
+        <div class="sub" id="clock"></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div id="detail" class="panel"></div>
+<div id="zoom" class="panel">
+  <button id="zIn" title="Avvicina" aria-label="Avvicina">+</button>
+  <button id="zOut" title="Allontana" aria-label="Allontana">−</button>
+  <button id="zHome" class="sm" title="Vista intera del globo" aria-label="Vista intera del globo">🌍</button>
+  <button id="zMe" class="sm" title="Vai alla mia posizione" aria-label="Vai alla mia posizione">📍</button>
+</div>
+<span id="sView" hidden></span>
+<div id="toasts"></div>
+<div id="replay" class="panel">
+  <button class="tg" id="rPlay">▶</button>
+  <input type="range" id="rSlider" min="0" max="1000" value="1000">
+  <b id="rTime">—</b>
+  <select id="rSpeed" class="tg"><option value="10">×10</option><option value="30" selected>×30</option><option value="60">×60</option><option value="120">×120</option></select>
+  <button class="tg" id="rLive">Torna al live</button>
+</div>
+<div id="loading" class="panel">Caricamento dei mezzi di tutto il mondo…</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

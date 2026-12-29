@@ -405,7 +405,9 @@ class ItalyTrains(Source):
                 if time.time() - self.discovered_at > 900:
                     self.discover()
                 now = time.time()
-                for k in [k for k, t in self.trains.items() if t.get("done") and now - t["done"] > 600]:
+                # via i treni arrivati e quelli di ieri rimasti senza "arrivo": altrimenti crescono all'infinito
+                for k in [k for k, t in self.trains.items() if (t.get("done") and now - t["done"] > 600)
+                          or now * 1000 - float(k.rsplit("/", 1)[1] if k.rsplit("/", 1)[1].isdigit() else now * 1000) > 36 * 3600e3]:
                     del self.trains[k]
                 todo = sorted((t.get("updated", 0), k) for k, t in self.trains.items() if not t.get("done"))
                 for _, k in todo[:60]:

@@ -1,289 +1,5 @@
-<!doctype html>
-<html lang="it">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Mappamondo">
-<meta name="theme-color" content="#03060d">
-<title>Mappamondo Live</title>
-<style>
-  :root{
-    --bg:#03060d; --panel:rgba(10,16,28,.84); --line:rgba(255,255,255,.09);
-    --text:#e7edf7; --muted:#8b98ad; --accent:#ffcc33; --live:#3ddc84; --bad:#ff6b6b;
-  }
-  *{box-sizing:border-box}
-  [hidden]{display:none!important}
-  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
-    font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;overflow:hidden}
-  #globe{position:fixed;inset:0}
-  .panel{position:fixed;background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
-    border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.45)}
-  #hud{top:16px;left:16px;width:318px;padding:14px 14px 12px;max-height:calc(100% - 32px);overflow:auto;scrollbar-width:thin}
-  h1{font-size:15px;margin:0 0 2px;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
-  .dot{width:8px;height:8px;border-radius:50%;background:var(--live);box-shadow:0 0 10px var(--live);animation:pulse 1.6s infinite}
-  @keyframes pulse{50%{opacity:.35}}
-  .sub{color:var(--muted);font-size:11.5px}
-  .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
-  .stat{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:10px;padding:7px 10px}
-  .stat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
-  .stat span{color:var(--muted);font-size:11px}
-  input[type=search],input[type=password]{width:100%;padding:9px 11px;border-radius:9px;border:1px solid var(--line);
-    background:rgba(255,255,255,.06);color:var(--text);font:inherit;outline:none}
-  input:focus{border-color:var(--accent)}
-  .layers{margin-top:10px;display:flex;flex-direction:column;gap:6px}
-  .af{padding:0 9px 10px}
-  .af > .tg{width:100%;text-align:left}
-  #afBox{margin-top:8px;display:flex;flex-direction:column;gap:8px}
-  .afgrid{display:grid;grid-template-columns:auto 1fr;gap:6px 8px;align-items:center;font-size:12px;color:var(--muted)}
-  .afgrid input{width:100%;min-width:0;padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:rgba(255,255,255,.06);
-    color:var(--text);font:inherit;font-size:12.5px;outline:none;color-scheme:dark}
-  .afrow{display:flex;align-items:center;gap:6px}
-  .afrow input{flex:1}
-  .afquick{display:flex;flex-wrap:wrap;gap:5px}
-  .afcount{margin:0;font-size:12px}
-  .afcount span,.afhint{color:var(--muted);font-size:11px;margin:0}
-  .aflist{display:flex;flex-direction:column;max-height:260px;overflow:auto;border-top:1px solid var(--line)}
-  .afitem{display:grid;grid-template-columns:1fr auto;grid-template-areas:"n t" "rt rt";gap:1px 8px;padding:7px 2px;
-    border-bottom:1px dashed rgba(255,255,255,.06);font-size:12px;cursor:pointer;align-items:baseline}
-  .afitem b{grid-area:n;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .afitem .r{grid-area:t}
-  .afitem .rt{grid-area:rt;color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .afitem:hover{background:rgba(255,255,255,.04)}
-  .afitem .r{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-  #placeBox{margin-top:8px;display:flex;flex-direction:column;gap:8px;border:1px solid rgba(255,204,51,.35);border-radius:10px;padding:9px}
-  .plhead{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px}
-  .pltabs{display:flex;gap:6px;flex-wrap:wrap}
-  .pltabs .tg{flex:1;font-size:12px}
-  .pltabs em{font-style:normal;color:var(--muted);display:block;font-size:11px}
-  .lgroup{font-size:10.5px;text-transform:uppercase;letter-spacing:1.2px;color:var(--muted);font-weight:700;margin:8px 2px 0}
-  #zoom{right:16px;bottom:16px;display:flex;flex-direction:column;padding:5px;gap:4px;border-radius:14px;z-index:4}
-  #zoom button{width:42px;height:42px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);
-    color:var(--text);font-size:22px;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0}
-  #zoom button:hover{background:rgba(255,255,255,.14)}
-  #detail.show ~ #zoom{right:378px}
-  #fab{display:none}
-  @media (max-width:760px){ #detail.show ~ #zoom{right:16px;bottom:calc(50% + 26px)} #zoom button{width:38px;height:38px} }
-  #zoom button:active{transform:scale(.94)}
-  #zoom button.sm{font-size:16px}
-  #zoom hr{border:0;border-top:1px solid var(--line);margin:2px 4px}
-  #toasts{position:fixed;left:50%;top:16px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:20;pointer-events:none}
-  .toast{pointer-events:auto;padding:10px 14px;border-radius:12px;background:rgba(10,16,28,.95);border:1px solid rgba(255,204,51,.5);
-    box-shadow:0 10px 30px rgba(0,0,0,.5);font-size:13px;max-width:420px;cursor:pointer;animation:tin .3s}
-  @keyframes tin{from{opacity:0;transform:translateY(-8px)}}
-  #replay{left:50%;bottom:16px;transform:translateX(-50%);padding:10px 14px;display:none;align-items:center;gap:10px;width:min(620px,calc(100% - 120px));z-index:4}
-  #replay.show{display:flex}
-  #replay input[type=range]{flex:1;accent-color:var(--accent)}
-  #replay b{font-variant-numeric:tabular-nums;min-width:62px;text-align:center}
-  .favlist{display:flex;flex-direction:column;gap:4px;margin-top:6px}
-  .fav{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:9px;border:1px solid var(--line);background:rgba(255,255,255,.03);cursor:pointer;font-size:12px}
-  .fav span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .fav small{color:var(--muted)}
-  .fav button{background:none;border:0;color:var(--muted);cursor:pointer;font-size:13px}
-  .star{position:absolute;top:12px;right:46px;width:28px;height:28px;border-radius:50%;border:1px solid var(--line);
-    background:rgba(255,255,255,.05);color:var(--muted);cursor:pointer;font-size:15px}
-  .star.on{color:#ffcc33;border-color:rgba(255,204,51,.5)}
-  .tbl{width:100%;border-collapse:collapse;font-size:12px}
-  .tbl td{padding:4px 2px;border-bottom:1px dashed rgba(255,255,255,.06);white-space:nowrap}
-  .tbl tr{cursor:pointer}
-  .tbl tr:hover td{background:rgba(255,255,255,.04)}
-  .tbl td.r{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
-  .count{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.5px}
-  .wxlegend{height:7px;border-radius:4px;margin:2px 9px 4px}
-  .layer{border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.03)}
-  .layer.off{opacity:.5}
-  .lrow{display:flex;align-items:center;gap:9px;padding:7px 9px;cursor:pointer;user-select:none}
-  .lic{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;font-size:14px;flex:none}
-  .lname{flex:1;font-weight:600}
-  .lname small{display:block;font-weight:400;color:var(--muted);font-size:10.5px}
-  .lcount{font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px}
-  .sw{width:30px;height:17px;border-radius:9px;background:rgba(255,255,255,.15);position:relative;flex:none;transition:.15s}
-  .sw::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;transition:.15s}
-  .layer:not(.off) .sw{background:var(--live)}
-  .layer:not(.off) .sw::after{left:15px}
-  .subs{display:flex;flex-wrap:wrap;gap:5px;padding:0 9px 9px}
-  .chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:rgba(255,255,255,.04);
-    color:var(--text);border-radius:14px;padding:3px 8px 3px 6px;font:inherit;font-size:11px;cursor:pointer}
-  .chip i{width:9px;height:9px;border-radius:50%;display:inline-block}
-  .chip.off{opacity:.38;text-decoration:line-through}
-  .chip em{font-style:normal;color:var(--muted);font-variant-numeric:tabular-nums}
-  .note{font-size:11px;color:var(--muted);padding:0 9px 9px}
-  .note a{color:#9cc6ff}
-  .keyrow{display:flex;gap:6px;margin-top:6px}
-  .keyrow input{padding:6px 8px;font-size:11.5px}
-  .tg{border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--text);
-    border-radius:20px;padding:5px 10px;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
-  .tg.on{background:rgba(255,204,51,.16);border-color:rgba(255,204,51,.5);color:#ffe08a}
-  .toggles{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-  #hud.min .layers,#hud.min .favs,#hud.min .toggles,#hud.min .src,#hud.min .legend,#hud.min .stats{display:none!important}
-  .legend{margin-top:10px;display:none}
-  .legend.show{display:block}
-  .bar{height:7px;border-radius:4px;background:linear-gradient(90deg,#9aa3b2 0 6%,#ff6a3d 6%,#ffb432 22%,#e6f03c 38%,#4fe08a 54%,#2ad3e6 70%,#4d7cff 86%,#c058ff)}
-  .ticks{display:flex;justify-content:space-between;color:var(--muted);font-size:10.5px;margin-top:3px}
-  .src{margin-top:10px;color:var(--muted);font-size:10.5px;line-height:1.5}
-  .src a{color:var(--muted)}
-  #detail{top:16px;right:16px;width:350px;max-height:calc(100% - 32px);overflow:auto;padding:0;display:none;scrollbar-width:thin}
-  #detail.show{display:block}
-  .dh{padding:16px 16px 12px;border-bottom:1px solid var(--line);position:relative}
-  .kindtag{font-size:10.5px;text-transform:uppercase;letter-spacing:1px;font-weight:700;margin-bottom:3px}
-  .cs{font-size:22px;font-weight:700;letter-spacing:.3px;padding-right:34px;line-height:1.2}
-  .airline{color:var(--muted);margin-top:2px}
-  .close{position:absolute;top:12px;right:12px;width:28px;height:28px;border-radius:50%;border:1px solid var(--line);
-    background:rgba(255,255,255,.05);color:var(--text);cursor:pointer;font-size:15px}
-  .photo{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#0b1220}
-  .route{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px;padding:14px 16px 6px}
-  .ap b{font-size:22px;display:block;letter-spacing:.5px;line-height:1.15}
-  .ap b.sm{font-size:15px}
-  .ap span{color:var(--muted);font-size:11.5px;display:block}
-  .ap.r{text-align:right}
-  .plane-ic{color:var(--accent);font-size:20px}
-  .prog{margin:4px 16px 4px;height:5px;background:rgba(255,255,255,.08);border-radius:3px;overflow:hidden}
-  .prog i{display:block;height:100%;background:linear-gradient(90deg,#ffb432,var(--accent));width:0}
-  .progtxt{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;padding:0 16px 10px}
-  .sec{padding:10px 16px 12px;border-top:1px solid var(--line)}
-  .sec h3{margin:0 0 8px;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);font-weight:600}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
-  .grid div span{display:block;color:var(--muted);font-size:11px}
-  .grid div b{font-weight:600;font-variant-numeric:tabular-nums;word-break:break-word}
-  .badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;padding:2px 8px;border-radius:10px;
-    background:rgba(61,220,132,.13);color:var(--live);border:1px solid rgba(61,220,132,.35)}
-  .badge.est{background:rgba(255,204,51,.1);color:#ffd866;border-color:rgba(255,204,51,.35)}
-  .badge.bad{background:rgba(255,107,107,.12);color:var(--bad);border-color:rgba(255,107,107,.4)}
-  .stops{list-style:none;margin:0;padding:0;max-height:220px;overflow:auto;font-size:12px}
-  .stops li{display:grid;grid-template-columns:14px 1fr auto;gap:6px;padding:4px 0;border-bottom:1px dashed rgba(255,255,255,.06);align-items:center}
-  .stops li.done{color:var(--muted)}
-  .stops li i{width:8px;height:8px;border-radius:50%;border:2px solid #ff4d6d;display:inline-block}
-  .stops li.done i{background:#ff4d6d}
-  .stops li.next{font-weight:700}
-  .stops time{font-variant-numeric:tabular-nums;color:var(--muted)}
-  .stops time.late{color:var(--bad)}
-  .btnrow{display:flex;gap:6px;padding:4px 16px 14px;flex-wrap:wrap}
-  .btnrow .tg{flex:1;text-align:center}
-  .btnrow a.tg{text-decoration:none}
-  #tip{position:fixed;pointer-events:none;padding:5px 9px;border-radius:7px;background:rgba(8,12,22,.92);
-    border:1px solid var(--line);font-size:12px;display:none;white-space:nowrap;z-index:5}
-  #labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
-  .lbl{position:absolute;font-size:10.5px;color:#dfe7f3;text-shadow:0 0 3px #000,0 0 3px #000;white-space:nowrap;
-    transform:translate(9px,-50%);display:none;font-weight:600;letter-spacing:.3px}
-  .lbl em{font-style:normal;color:#9fb0c8;font-weight:400}
-  #loading{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);padding:9px 16px;font-size:12.5px}
-  html,body{overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
-  button,.chip,.lrow,.fav,.tbl tr{touch-action:manipulation}
-  canvas{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-  @media (max-width:760px){
-    /* telefono: pannelli a tutta larghezza, rispettano notch e barra in basso */
-    #hud{top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right));
-      width:auto;padding:10px 12px;max-height:calc(100% - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));z-index:6;
-      -webkit-overflow-scrolling:touch;overscroll-behavior:contain}
-    #hud.min{max-height:none}
-    #hud .stats{margin:8px 0}
-    #hud .stat b{font-size:16px}
-    h1{font-size:15px}
-    .lrow{padding:9px 9px}
-    .chip{padding:5px 9px 5px 7px;font-size:12px}
-    .tg{padding:7px 11px}
-    input[type=search],input[type=password],input[type=time],select{font-size:16px!important}
-    #detail{top:auto;bottom:calc(10px + env(safe-area-inset-bottom));left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right));
-      width:auto;max-height:52%;z-index:7;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
-    .dh{padding:14px 14px 10px}
-    .photo{aspect-ratio:21/9}
-    .cs{font-size:19px}
-    .sec{padding:10px 14px 12px}
-    .btnrow{padding:4px 14px 14px}
-    .btnrow .tg{padding:10px 8px}
-    .close,.star{width:34px;height:34px}
-    .star{right:52px}
-    #zoom{right:calc(10px + env(safe-area-inset-right));bottom:calc(10px + env(safe-area-inset-bottom))}
-    #detail.show ~ #zoom{right:calc(10px + env(safe-area-inset-right));bottom:calc(52% + 22px + env(safe-area-inset-bottom))}
-    #zoom button{width:44px;height:44px}
-    body.hud-open #zoom{display:none}
-    body.detail-open:not(.hud-open) #placeBox .pltabs, body.detail-open:not(.hud-open) #placeBox .aflist,
-    body.detail-open:not(.hud-open) #placeBox .afhint{display:none}
-    body.detail-open:not(.hud-open) #hud .favs{display:none}
-    #hud,#detail{touch-action:pan-y}
-    #detail.show ~ #zoom #zHome, #detail.show ~ #zoom #zMe, #detail.show ~ #zoom hr{display:none}
-    #placeBox .aflist{max-height:32vh}
-    #hud.min .stats{display:none}
-    #fab{display:block;position:fixed;left:calc(10px + env(safe-area-inset-left));bottom:calc(10px + env(safe-area-inset-bottom));z-index:5;
-      padding:13px 18px;border-radius:14px;font:600 15px/1 inherit;font-family:inherit;color:#1a1300;background:#ffcc33;border:0;
-      box-shadow:0 8px 24px rgba(0,0,0,.5)}
-    body.hud-open #fab, #detail.show ~ #fab, body.replay-on #fab{display:none}
-    #hudMin{padding:7px 12px!important;font-size:13px;font-weight:600}
-    #hud:not(.min) h1{position:sticky;top:-10px;z-index:2;margin:-10px -12px 0;padding:10px 12px 6px;
-      background:rgba(10,16,28,.97);border-radius:14px 14px 0 0}
-    #hud:not(.min) #clock{display:none}
-    #replay{left:10px;right:10px;width:auto;transform:none;bottom:calc(10px + env(safe-area-inset-bottom));flex-wrap:wrap;gap:8px}
-    #replay input[type=range]{order:-1;flex-basis:100%}
-    body.replay-on #zoom{bottom:calc(110px + env(safe-area-inset-bottom))}
-    #toasts{top:calc(70px + env(safe-area-inset-top));width:calc(100% - 24px)}
-    .toast{max-width:none}
-    #loading{bottom:calc(16px + env(safe-area-inset-bottom));max-width:calc(100% - 100px)}
-  }
-</style>
-<script type="importmap">
-{ "imports": {
-  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
-}}
-</script>
-<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/satellite.js@5.0.0/dist/satellite.min.js"></script>
-</head>
-<body>
-<div id="globe"></div>
-<div id="labels"></div>
-<div id="tip"></div>
-
-<div id="hud" class="panel">
-  <h1><span class="dot"></span>Mappamondo live<button class="tg" id="hudMin" style="margin-left:auto;padding:2px 9px" title="Riduci pannello" aria-label="Riduci pannello">–</button></h1>
-  <div class="sub" id="clock">—</div>
-  <div class="stats">
-    <div class="stat"><b id="sTotal">—</b><span>mezzi tracciati</span></div>
-    <div class="stat"><b id="sView">—</b><span>nella vista</span></div>
-  </div>
-  <input type="search" id="q" placeholder="Cerca un luogo, un volo, un treno…" enterkeyhint="search">
-  <div id="placeBox" hidden></div>
-  <div class="favs" id="favs"></div>
-  <div class="layers" id="layers"></div>
-  <div class="toggles">
-    <button class="tg" data-k="labels" title="Mostra i codici sulla mappa">Codici sulla mappa</button>
-    <button class="tg on" data-k="borders">Confini</button>
-    <button class="tg on" data-k="night">Giorno/notte</button>
-    <button class="tg" data-k="altColor">Aerei per altitudine</button>
-    <button class="tg" data-k="rotate">Rotazione</button>
-    <button class="tg" id="bReplay">⏪ Replay</button>
-    <button class="tg" id="bMe">📍 La mia posizione</button>
-  </div>
-  <div class="legend" id="legend">
-    <div class="bar"></div>
-    <div class="ticks"><span>a terra</span><span>3k</span><span>6k</span><span>9k</span><span>12k m</span></div>
-  </div>
-  <div class="src" id="src"></div>
-</div>
-
-<div id="detail" class="panel"></div>
-<button id="fab" class="panel" type="button" aria-label="Apri strati e filtri">☰ Strati e filtri</button>
-<div id="zoom" class="panel">
-  <button id="zIn" title="Avvicina">+</button>
-  <button id="zOut" title="Allontana">−</button>
-  <hr>
-  <button id="zHome" class="sm" title="Vista intera del globo">🌍</button>
-  <button id="zMe" class="sm" title="Vai alla mia posizione">📍</button>
-</div>
-<div id="toasts"></div>
-<div id="replay" class="panel">
-  <button class="tg" id="rPlay">▶</button>
-  <input type="range" id="rSlider" min="0" max="1000" value="1000">
-  <b id="rTime">—</b>
-  <select id="rSpeed" class="tg"><option value="10">×10</option><option value="30" selected>×30</option><option value="60">×60</option><option value="120">×120</option></select>
-  <button class="tg" id="rLive">Torna al live</button>
-</div>
-<div id="loading" class="panel">Caricamento dei mezzi di tutto il mondo…</div>
-
-<script type="module">
 import * as THREE from 'three';
+import { api, net, every, wake, imgUrls, setServer, probe } from './net.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
@@ -384,8 +100,8 @@ const hhmm = s => { if (!s) return '—'; const d = new Date(s); return isNaN(d)
 function compass(d){ return ['N','NE','E','SE','S','SO','O','NO'][Math.round(((d%360)+360)%360/45)%8]; }
 
 // ------------------------------------------------------------------ scena
-const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 760 ? 1.5 : 2));
+const renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'low-power'});
+let pxRatio = Math.min(devicePixelRatio, innerWidth < 760 ? 1.75 : 2); renderer.setPixelRatio(pxRatio);
 renderer.setSize(innerWidth, innerHeight);
 $('globe').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -398,7 +114,7 @@ controls.enablePan = false; controls.minDistance = 1.03; controls.maxDistance = 
 controls.autoRotateSpeed = 0.35;
 
 const loader = new THREE.TextureLoader();
-const IMG = 'https://unpkg.com/three-globe@2.31.0/example/img/';
+const IMG = 'img/';
 const dayTex = loader.load(IMG+'earth-blue-marble.jpg');
 const nightTex = loader.load(IMG+'earth-night.jpg');
 dayTex.colorSpace = nightTex.colorSpace = THREE.SRGBColorSpace;
@@ -438,7 +154,7 @@ function updateSun(){
 updateSun(); setInterval(updateSun, 60000);
 
 const borders = new THREE.Group(); scene.add(borders);
-fetch('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-50m.json').then(r=>r.json()).then(topo=>{
+fetch(isPhone() ? 'vendor/countries-110m.json' : 'vendor/countries-50m.json').then(r=>r.json()).then(topo=>{
   const mesh = topojson.mesh(topo, topo.objects.countries), pts = [];
   for (const line of mesh.coordinates) for (let i=1;i<line.length;i++)
     pts.push(xyzR(line[i-1][1], line[i-1][0], 1.0006), xyzR(line[i][1], line[i][0], 1.0006));
@@ -522,7 +238,7 @@ let clockOffset = 0;
 const nowSrc = () => Date.now()/1000 + clockOffset;
 let savedLabels = false; try{ savedLabels = localStorage.getItem('globe-labels') === '1'; }catch(e){}
 const opt = { labels:savedLabels, borders:true, night:true, rotate:false, altColor:false };
-let selected = null, trail = [];
+let selected = null, trail = [], lastVis = 0, dirty = true, detailTouchAt = 0;
 const replay = {active:false, snaps:[], t:0, playing:true, speed:30, last:0};
 const MAX_DR = {air:1500, ship:900, train:90, transit:45, balloon:120};
 
@@ -554,10 +270,9 @@ function upsertAir(hex, d){
 let lastGlobal = 0, globalMeta = {};
 async function pollGlobal(){
   try{
-    const r = await fetch('/api/global');
-    globalMeta = { fetched:+r.headers.get('X-Fetched-At'), next:+r.headers.get('X-Next-At'), credits:r.headers.get('X-Credits') };
+    const {data:j, headers:h} = await api('/api/global', {meta:true, timeout:30000});
+    globalMeta = { fetched:+h.get('X-Fetched-At'), next:+h.get('X-Next-At'), credits:h.get('X-Credits') };
     if (globalMeta.fetched && globalMeta.fetched !== lastGlobal){
-      const j = await r.json();
       if (j.states){
         lastGlobal = globalMeta.fetched;
         const seenNow = new Set();
@@ -569,10 +284,10 @@ async function pollGlobal(){
         }
         const cutoff = j.time - 120;
         for (const [k,o] of objs) if (o.kind==='air' && !seenNow.has(o.id) && (o.t||0) < cutoff && o !== selected) objs.delete(k);
-        $('loading').style.display='none';
+        ready();
       }
     }
-  }catch(e){ $('loading').style.display='block'; $('loading').textContent = 'Server locale non raggiungibile: avvia  python3 server.py'; }
+  }catch(e){}
 }
 const HUBS = [[50,8],[51.5,-0.5],[41.5,12.5],[40.3,-3.7],[48.8,2.5],[45.5,9.2],[52.3,13],[59.5,15],[55.7,37.6],[41,29],
   [40.6,-74],[33.6,-84.4],[41.9,-87.9],[32.8,-97],[34,-118.4],[37.6,-122.4],[47.4,-122.3],[39.8,-104.7],[26,-80.5],[43.7,-79.6],
@@ -581,6 +296,7 @@ const HUBS = [[50,8],[51.5,-0.5],[41.5,12.5],[40.3,-3.7],[48.8,2.5],[45.5,9.2],[
 let hubIdx = 0, regionTurn = 0;
 function ingestAdsb(j){
   if (!j || !j.ac) return;
+  if (j.ac.length) ready();
   if (j.now) clockOffset = clockOffset*0.8 + (j.now/1000 - Date.now()/1000)*0.2;
   const tnow = (j.now||Date.now())/1000;
   for (const a of j.ac){
@@ -595,41 +311,42 @@ function ingestAdsb(j){
   }
 }
 async function pollRegion(lat, lon){
-  try{ ingestAdsb(await (await fetch(`/api/region?lat=${lat}&lon=${lon}&r=250`)).json()); }catch(e){}
+  try{ ingestAdsb(await api(`/api/region?lat=${lat}&lon=${lon}&r=250`, {timeout:20000})); }catch(e){}
 }
-setInterval(()=>{
+every(4000, async ()=>{
   if (!filt.air.on) return;
   regionTurn++;
-  if (regionTurn % 2){ const c = toLatLon(camera.position); pollRegion(c.lat, c.lon); }
-  else { const h = HUBS[hubIdx++ % HUBS.length]; pollRegion(h[0], h[1]); }
-}, 3500);
+  if (regionTurn % 2){ const c = toLatLon(camera.position); await pollRegion(c.lat, c.lon); }
+  else { const h = HUBS[hubIdx++ % HUBS.length]; await pollRegion(h[0], h[1]); }
+});
 
 // ---- navi, treni, trasporto urbano
 async function pollLayer(kind){
   if (!filt[kind].on && !(kind === 'train' && placeF.q)) return;
   try{
-    const j = await (await fetch('/api/layer/'+kind)).json();
+    const j = await api('/api/layer/'+kind, {timeout:20000});
     const seen = new Set();
-    for (const [id,sub,lat,lon,spd,hdg,t,name,from,to,depT,arrT] of j.items){
+    for (const [id,sub,lat,lon,spd,hdg,t,name,from,to,depT,arrT,delay] of j.items){
       const o = getObj(kind, id); seen.add(o.key);
-      if (o.t && t && t < o.t) continue;
+      if (o.t && t && t < o.t){ o.seen = Date.now(); continue; }
       if (t !== o.t) touchTrail(o, lat, lon, 0);
-      Object.assign(o, {sub, lat, lon, spd, hdg, t, name, from, to, depT, arrT});
+      Object.assign(o, {sub, lat, lon, spd, hdg, t, name, from, to, depT, arrT, delay, seen:Date.now()});
     }
-    for (const [k,o] of objs) if (o.kind===kind && !seen.has(k) && o !== selected) objs.delete(k);
+    for (const [k,o] of objs) if (o.kind===kind && !seen.has(k) && o !== selected && (!j.partial || Date.now()-(o.seen||0) > 180000)) objs.delete(k);
+    if (j.items.length) ready();
   }catch(e){}
 }
-const pollGround = () => { pollLayer('ship'); pollLayer('train'); pollLayer('transit'); pollLayer('balloon'); };
-async function pollAirx(){ if (!filt.air.on) return; try{ ingestAdsb(await (await fetch('/api/airx')).json()); }catch(e){} }
-pollAirx(); setInterval(pollAirx, 60000);
-pollGround(); setInterval(pollGround, 10000);
+
+async function pollAirx(){ if (!filt.air.on) return; try{ ingestAdsb(await api('/api/airx', {timeout:40000})); }catch(e){} }
+every(60000, pollAirx);
+every(10000, () => pollLayer('train')); every(15000, () => pollLayer('ship')); every(10000, () => pollLayer('transit')); every(30000, () => pollLayer('balloon'));
 
 // ---- satelliti (TLE CelesTrak + SGP4 nel browser)
 const satLoaded = {};
 async function loadSats(group){
   if (satLoaded[group]) return; satLoaded[group] = 'loading';
   try{
-    const txt = await (await fetch('/api/tle/'+group)).text();
+    const txt = await api('/api/tle/'+group, {as:'text', timeout:40000});
     const L = txt.split(/\r?\n/);
     for (let i=0; i+2<L.length; i++){
       if (!L[i+1].startsWith('1 ') || !L[i+2].startsWith('2 ')) continue;
@@ -662,7 +379,7 @@ function propagateSats(){
   }
 }
 function ensureSats(){ if (filt.sat.on) for (const g in filt.sat.subs) if (filt.sat.subs[g]) loadSats(g); }
-ensureSats(); setInterval(propagateSats, 500);
+every(300000, async () => ensureSats()); setInterval(() => { if (!document.hidden) propagateSats(); }, isPhone() ? 1000 : 500);
 
 // ------------------------------------------------------------------ tratte dei voli e filtro per tratta / orario
 const routeAps = {};            // ICAO -> [iata, nome, città, paese, lat, lon]
@@ -673,8 +390,7 @@ async function pollRoutes(){
   for (const o of objs.values()) if (o.kind==='air' && o.cs && !routeAsked.has(o.cs)) { want.push(o.cs); routeAsked.add(o.cs); }
   for (let i=0; i<want.length; i+=6000){
     try{
-      const r = await fetch('/api/routes', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({cs:want.slice(i,i+6000)})});
-      const j = await r.json(); routeStatus = j.status || '';
+      const j = await api('/api/routes', {method:'POST', timeout:60000, headers:{'Content-Type':'application/json'}, body:JSON.stringify({cs:want.slice(i,i+6000)})}); routeStatus = j.status || '';
       Object.assign(routeAps, j.airports);
       if (j.status !== 'pronto') want.slice(i,i+6000).forEach(c=>routeAsked.delete(c));
       for (const o of objs.values()) if (o.kind==='air' && o.cs && j.routes[o.cs]) { o.legs = j.routes[o.cs]; o._leg = null; }
@@ -682,7 +398,7 @@ async function pollRoutes(){
   }
   airFilterVer++;
 }
-setTimeout(pollRoutes, 4000); setInterval(pollRoutes, 30000);
+setTimeout(pollRoutes, 4000); every(30000, pollRoutes, {now:false});
 const apObj = c => { const a = routeAps[c]; return a ? {icao:c, iata:a[0], name:a[1], city:a[2], cc:a[3], lat:a[4], lon:a[5]} : null; };
 function routeOf(o){
   if (!o.legs || o.cl == null) return null;
@@ -1000,8 +716,8 @@ function rebuild(){
   let tot = 0; for (const k in counts) if (KINDS[k].vehicle) tot += counts[k].all;
   $('sTotal').textContent = fmt(tot);
   counts.air.live = liveAir;
-  updateLayerCounts();
-  updateSelectedVisuals();
+  updateLayerCounts(); dirty = true;
+  if (performance.now() - lastVis > 900) updateSelectedVisuals();
 }
 
 // ------------------------------------------------------------------ pannello livelli
@@ -1047,7 +763,7 @@ buildLayers(); wireAirFilter();
 // stato fonti + chiave aisstream
 let status = null;
 async function pollStatus(){
-  try{ status = await (await fetch('/api/status')).json(); }catch(e){ return; }
+  try{ status = await api('/api/status'); }catch(e){ return; }
   const ais = status.sources.find(s=>s.name.startsWith('aisstream'));
   const n = $('aisnote');
   if (!status.aisstream_key_set && !status.can_config){
@@ -1058,19 +774,19 @@ async function pollStatus(){
       <div class="keyrow"><input type="password" id="aiskey" placeholder="Incolla qui la chiave API"><button class="tg" id="aissave">Salva</button></div>`;
     $('aissave').onclick = async () => {
       const v = $('aiskey').value.trim(); if (!v) return;
-      await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({aisstream_key:v})});
+      await fetch(net.server+'/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({aisstream_key:v})});
       n.textContent = 'Chiave salvata, mi collego…'; setTimeout(pollStatus, 4000);
     };
   } else {
     n.innerHTML = ais?.connected ? `Mondo intero via aisstream.io: <b>${fmt(ais.count)}</b> navi (${fmt(ais.msgs)} messaggi ricevuti)`
       : `aisstream.io: connessione in corso…${ais?.error ? ' <span style="color:var(--bad)">'+esc(ais.error)+'</span> <button class="tg" id="aisreset">Cambia chiave</button>' : ''}`;
     const rb = $('aisreset'); if (rb && !status.can_config) rb.remove(); else if (rb) rb.onclick = async () => {
-      await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({aisstream_key:''})});
+      await fetch(net.server+'/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({aisstream_key:''})});
       pollStatus();
     };
   }
 }
-pollStatus(); setInterval(pollStatus, 15000);
+every(15000, pollStatus);
 
 // ------------------------------------------------------------------ visibilità, picking, etichette
 const proj = new THREE.Vector3(), rayD = new THREE.Vector3();
@@ -1208,6 +924,7 @@ function apMarker(lat, lon, color){
   ring.position.copy(p); ring.lookAt(p.clone().multiplyScalar(2)); routeGroup.add(ring);
 }
 function updateSelectedVisuals(){
+  lastVis = performance.now();
   clearRoute();
   pmat.uniforms.uDim.value = selected ? 1 : 0;
   if (!selected) return;
@@ -1241,6 +958,7 @@ function computeOrbit(o){
 }
 
 async function select(p){
+  lastVis = 0;
   selected = p; routeInfo = null; extra = null; trail = []; follow = false; routeFor = null; orbitPts = null;
   clearInterval(liveTimer);
   document.body.classList.toggle('detail-open', !!p);
@@ -1251,11 +969,11 @@ async function select(p){
   rebuild();
   const key = p.key;
   if (p.kind === 'air'){
-    fetch('/api/aircraft/'+p.id).then(r=>r.json()).then(j=>{ if (selected?.key===key){ extra=j; renderDetail(); }}).catch(()=>{});
+    api('/api/aircraft/'+p.id).then(j=>{ if (selected?.key===key){ extra=j; renderDetail(); }}).catch(()=>{});
     loadRoute(p);
     const tick = async ()=>{
       try{
-        const j = await (await fetch('/api/live/'+p.id)).json();
+        const j = await api('/api/live/'+p.id);
         if (selected?.key !== key) return;
         ingestAdsb(j);
         if (!routeInfo && selected.cs) loadRoute(selected);
@@ -1273,7 +991,7 @@ async function select(p){
   } else {
     const tick = async ()=>{
       try{
-        const r = await (await fetch('/api/obj/'+encodeURIComponent(p.id))).json();
+        const r = await api('/api/obj/'+encodeURIComponent(p.id));
         if (selected?.key !== key || r.error) return;
         extra = r;
         if (r.t && r.t !== p.t){ touchTrail(p, r.lat, r.lon, 0); Object.assign(p, {lat:r.lat, lon:r.lon, spd:r.spd, hdg:r.hdg, t:r.t, name:r.name||p.name}); }
@@ -1281,7 +999,7 @@ async function select(p){
       }catch(e){}
     };
     tick(); liveTimer = setInterval(tick, p.kind==='ship' ? 5000 : 8000);
-    if (p.kind === 'balloon') fetch('/api/sonde/'+encodeURIComponent(p.id.replace(/^sonde/,''))).then(r=>r.json()).then(tr=>{
+    if (p.kind === 'balloon') api('/api/sonde/'+encodeURIComponent(p.id.replace(/^sonde/,'')), {timeout:45000}).then(tr=>{
       if (selected?.key === key && tr.length > 1){ trail = tr; rebuild(); } }).catch(()=>{});
   }
 }
@@ -1289,7 +1007,7 @@ function loadRoute(p){
   if (!p.cs || routeFor === p.cs+p.id) return;
   routeFor = p.cs+p.id;
   const key = p.key;
-  fetch('/api/route/'+encodeURIComponent(p.cs)).then(r=>r.json()).then(j=>{
+  api('/api/route/'+encodeURIComponent(p.cs)).then(j=>{
     if (selected?.key!==key) return;
     routeInfo = j?.response?.flightroute || dsRouteInfo(selected);
     updateSelectedVisuals();
@@ -1540,7 +1258,7 @@ const routeCache = {}; let routeBusy = 0;
 function wantRoute(cs){
   if (!cs || cs in routeCache || routeBusy >= 3) return;
   routeCache[cs] = undefined; routeBusy++;
-  fetch('/api/route/'+encodeURIComponent(cs)).then(r=>r.json()).then(j=>{ routeCache[cs] = j?.response?.flightroute || null; })
+  api('/api/route/'+encodeURIComponent(cs)).then(j=>{ routeCache[cs] = j?.response?.flightroute || null; })
     .catch(()=>{ delete routeCache[cs]; }).finally(()=>routeBusy--);
 }
 function airportTraffic(p){
@@ -1580,24 +1298,28 @@ function renderAirport(p){
     + buttons(p, `<a class="tg" href="https://www.flightradar24.com/airport/${esc(p.iata.toLowerCase())}" target="_blank" rel="noopener">Tabellone completo</a>`);
 }
 
-function renderDetail(){
+const RENDER = {air:renderAir, ship:renderShip, train:renderTrain, transit:renderTransit, sat:renderSat, balloon:renderBalloon,
+  quake:renderQuake, event:renderEvent, cyclone:renderCyclone, tornado:renderTornado, lightning:renderLightning, launch:renderLaunch, airport:renderAirport};
+let detailHtml = '', detailKey = null;
+function renderDetail(force){
   const p = selected; if (!p) return;
-  const scroll = detail.scrollTop;
-  if (document.activeElement?.closest?.('#detail') && document.activeElement.tagName === 'SELECT') return;
-  detail.innerHTML = ({air:renderAir, ship:renderShip, train:renderTrain, transit:renderTransit, sat:renderSat, balloon:renderBalloon,
-    quake:renderQuake, event:renderEvent, cyclone:renderCyclone, tornado:renderTornado, lightning:renderLightning,
-    launch:renderLaunch, airport:renderAirport})[p.kind](p);
+  // mentre tocchi o scorri la scheda non la ridisegniamo, così nessun tocco va perso
+  if (force !== true && detailKey === p.key && performance.now() - detailTouchAt < 2500) return;
+  let html; try{ html = RENDER[p.kind](p); }catch(e){ console.warn('scheda', p.kind, e); return; }
+  if (html === detailHtml && detailKey === p.key) return;
+  const scroll = detailKey === p.key ? detail.scrollTop : 0;
+  detail.innerHTML = detailHtml = html; detailKey = p.key;
   detail.scrollTop = scroll;
   $('xClose').onclick = ()=>select(null);
   const st = $('xStar'); if (st) st.onclick = () => toggleFav(p);
-  const sm = $('bSetMe'); if (sm) sm.onclick = () => locateMe(() => renderDetail());
+  const sm = $('bSetMe'); if (sm) sm.onclick = () => locateMe(() => renderDetail(true));
   detail.querySelectorAll('tr[data-key]').forEach(tr => tr.onclick = () => { const o = objs.get(tr.dataset.key); if (o){ select(o); flyTo(o.cl, o.co, 1.35); } });
   $('bCenter').onclick = ()=>flyTo(p.cl, p.co, p.kind==='sat' ? radiusOf(p)+1.2 : (p.kind==='air'?1.35:p.kind==='cyclone'?1.6:1.22));
-  $('bFollow').onclick = ()=>{ follow=!follow; if (follow) flyTo(p.cl,p.co, p.kind==='sat' ? radiusOf(p)+1.2 : Math.min(camera.position.length(), p.kind==='air'?1.5:1.22)); renderDetail(); };
+  $('bFollow').onclick = ()=>{ follow=!follow; if (follow) flyTo(p.cl,p.co, p.kind==='sat' ? radiusOf(p)+1.2 : Math.min(camera.position.length(), p.kind==='air'?1.5:1.22)); renderDetail(true); };
 }
 
 // ------------------------------------------------------------------ eventi: terremoti, incendi, cicloni, tornado, fulmini, lanci, aeroporti
-const getJ = async u => { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); };
+const getJ = u => api(u, {timeout:45000});
 function brg(a1,o1,a2,o2){
   const p1=a1*D2R, p2=a2*D2R, dl=(o2-o1)*D2R;
   return (Math.atan2(Math.sin(dl)*Math.cos(p2), Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl))*R2D+360)%360;
@@ -1676,7 +1398,7 @@ const EVENT_POLL = {
   },
 };
 const EVENT_EVERY = {quake:120, event:1800, cyclone:900, tornado:120, lightning:4, launch:600, airport:0};
-for (const k in EVENT_POLL){ EVENT_POLL[k](); if (EVENT_EVERY[k]) setInterval(EVENT_POLL[k], EVENT_EVERY[k]*1000); }
+for (const k in EVENT_POLL) every((EVENT_EVERY[k] || 600)*1000, EVENT_POLL[k]);
 
 // ------------------------------------------------------------------ strati meteo sopra il globo
 const ovGroup = new THREE.Group(); scene.add(ovGroup);
@@ -1701,12 +1423,14 @@ const ovLoaded = {};
 function texFrom(src){ const t = src instanceof HTMLCanvasElement ? new THREE.CanvasTexture(src) : src; t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4; return t; }
 function loadImg(url){ return new Promise((ok,ko)=>{ const im = new Image(); im.crossOrigin='anonymous'; im.onload=()=>ok(im); im.onerror=ko; im.src=url; }); }
+async function loadTex(urls){ for (const u of urls) try{ return await new Promise((ok,ko)=>loader.load(u, ok, undefined, ko)); }catch(e){} throw new Error('immagine non disponibile'); }
+async function loadAny(urls){ for (const u of urls) try{ return await loadImg(u); }catch(e){} throw new Error('immagine non disponibile'); }
 async function loadClouds(){
-  try{ const t = await new Promise((ok,ko)=>loader.load('/api/img/clouds?'+(isPhone()?'s=m&':'')+'t='+Math.floor(Date.now()/3.6e6), ok, undefined, ko));
+  try{ const t = await loadTex(imgUrls('clouds', isPhone()?'m':''));
     OV.nuvole.material.uniforms.map.value?.dispose(); OV.nuvole.material.uniforms.map.value = texFrom(t); ovLoaded.nuvole = Date.now(); }catch(e){ ovLoaded.nuvole = 0; }
 }
 async function loadPrecip(){
-  try{ const t = await new Promise((ok,ko)=>loader.load('/api/img/precip?'+Math.floor(Date.now()/1.8e6), ok, undefined, ko));
+  try{ const t = await loadTex(imgUrls('precip'));
     OV.precip.material.uniforms.map.value?.dispose(); OV.precip.material.uniforms.map.value = texFrom(t); ovLoaded.precip = Date.now(); }catch(e){ ovLoaded.precip = 0; }
 }
 let radarTime = null;
@@ -1719,7 +1443,7 @@ async function loadRadar(){
     const mc = merc.getContext('2d');
     const jobs = [];
     for (let x=0;x<n;x++) for (let y=0;y<n;y++)
-      jobs.push(loadImg(`/api/img/radar/${h}/${z}/${x}/${y}`).then(im=>mc.drawImage(im, x*T, y*T)).catch(()=>{}));
+      jobs.push(loadAny(imgUrls('radar', `${h}/${z}/${x}/${y}`)).then(im=>mc.drawImage(im, x*T, y*T)).catch(()=>{}));
     await Promise.all(jobs);
     const W = 2048, H = 1024, eq = document.createElement('canvas'); eq.width = W; eq.height = H;
     const ec = eq.getContext('2d'); ec.imageSmoothingEnabled = true;
@@ -1729,7 +1453,7 @@ async function loadRadar(){
       ec.drawImage(merc, 0, my, merc.width, 1, 0, y, W, 1);
     }
     OV.radar.material.uniforms.map.value?.dispose(); OV.radar.material.uniforms.map.value = texFrom(eq);
-    radarTime = fr.time; ovLoaded.radar = Date.now();
+    radarTime = fr.time; ovLoaded.radar = Date.now(); renderWxNote();
   }catch(e){ ovLoaded.radar = 0; }
 }
 // temperatura e vento dalla griglia Open-Meteo
@@ -1882,7 +1606,7 @@ function toggleFav(o){
     try{ if (window.Notification && Notification.permission === 'default') Notification.requestPermission(); }catch(e){}
     toast(`★ <b>${esc(o.cs||o.name||o.id)}</b> aggiunto ai preferiti: ti avviso quando arriva.`);
   }
-  saveFavs(); renderDetail();
+  saveFavs(); renderDetail(true);
 }
 function favStatus(f){
   const o = objs.get(f.key);
@@ -1949,7 +1673,7 @@ function recordSnap(){
   const cut = Date.now()/1000 - 3600;
   while (replay.snaps.length && replay.snaps[0].t < cut) replay.snaps.shift();
 }
-setTimeout(recordSnap, 15000); setInterval(recordSnap, 30000);
+setTimeout(recordSnap, 15000); setInterval(() => { if (!document.hidden) recordSnap(); }, isPhone() ? 60000 : 30000);
 function snapIdx(s){ if (!s.idx){ s.idx = new Map(); s.list.forEach((o,i)=>s.idx.set(o.key, i)); } return s.idx; }
 function replayFrame(){
   const S = replay.snaps; if (S.length < 2) return [];
@@ -2105,7 +1829,6 @@ setInterval(rebuild, 250);
 setInterval(updateLabels, 200);
 pollGlobal(); setInterval(pollGlobal, 20000);
 (()=>{ const c=toLatLon(camera.position); pollRegion(c.lat,c.lon); })();
-let detailTouchAt = 0;
 for (const ev of ['pointerdown','touchstart','scroll','wheel']) detail.addEventListener(ev, () => detailTouchAt = performance.now(), {passive:true, capture:true});
 setInterval(()=>{ if (selected && performance.now() - detailTouchAt > 2500) renderDetail(); }, 1000);
 
@@ -2125,6 +1848,3 @@ function animate(){
   renderer.render(scene, camera);
 }
 animate();
-</script>
-</body>
-</html>

@@ -23,8 +23,10 @@ from datetime import datetime, timezone
 
 UA = "live-world-globe/1.0"
 ROOT = os.path.dirname(os.path.abspath(__file__))
-CONFIG_PATH = os.path.join(ROOT, "config.json")
-CACHE_DIR = os.path.join(ROOT, "cache")
+# DATA_DIR: dove salvare cache e configurazione (utile in cloud con un disco persistente)
+DATA_DIR = os.environ.get("DATA_DIR") or ROOT
+CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
+CACHE_DIR = os.path.join(DATA_DIR, "cache")
 
 curl = None  # impostato da server.py
 
@@ -262,6 +264,8 @@ class AISStream(Source):
                 with self.lock:
                     for kk in [kk for kk, r in self.records.items() if r["t"] < cut]:
                         del self.records[kk]
+                    if len(self.static) > 120000:  # anagrafica navi: tieni solo quelle visibili
+                        self.static = {m: v for m, v in self.static.items() if str(m) in self.records}
                 self.ok_at = time.time()
 
     @staticmethod
@@ -502,9 +506,26 @@ SOURCES = {
 }
 
 
+_threads = {}
+
+
+def _spawn(key):
+    t = threading.Thread(target=SOURCES[key].loop, daemon=True, name=f"src-{key}")
+    _threads[key] = t
+    t.start()
+
+
 def start():
-    for s in SOURCES.values():
-        threading.Thread(target=s.loop, daemon=True).start()
+    for k in SOURCES:
+        _spawn(k)
+
+
+def watchdog():
+    """Riavvia le fonti il cui thread si è fermato per un errore imprevisto."""
+    for k, t in list(_threads.items()):
+        if not t.is_alive():
+            print(f"[watchdog] {SOURCES[k].name} si era fermata: la riavvio")
+            _spawn(k)
 
 
 def compact(recs, kind):
@@ -515,7 +536,7 @@ def compact(recs, kind):
             continue
         out.append([r["id"], r["sub"], round(r["lat"], 5), round(r["lon"], 5), round(r.get("spd") or 0, 1),
                     None if r.get("hdg") is None else round(r["hdg"]), int(r.get("t") or 0), r.get("name") or "",
-                    r.get("from") or None, r.get("to") or r.get("dest") or None, r.get("depT"), r.get("arrT")])
+                    r.get("from") or None, r.get("to") or r.get("dest") or None, r.get("depT"), r.get("arrT"), r.get("delay")])
     return out
 
 

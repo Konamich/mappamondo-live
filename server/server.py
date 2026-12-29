@@ -21,8 +21,10 @@ Facoltativo: con un account gratuito OpenSky (API client) i dati globali
 si aggiornano molto più spesso:
   OPENSKY_CLIENT_ID=... OPENSKY_CLIENT_SECRET=... python3 server.py
 """
+import gzip
 import json
 import os
+import socket
 import subprocess
 import threading
 import time
@@ -38,6 +40,7 @@ PORT = int(os.environ.get("PORT", "8765"))
 # 0.0.0.0 = raggiungibile anche dal telefono sulla stessa rete Wi-Fi
 HOST = os.environ.get("HOST", "0.0.0.0")
 ROOT = os.path.dirname(os.path.abspath(__file__))
+WEB = os.path.join(os.path.dirname(ROOT), "web")
 UA = "live-flight-globe/1.0"
 
 CLIENT_ID = os.environ.get("OPENSKY_CLIENT_ID")
@@ -81,6 +84,16 @@ class OpenSky:
         self.error = None
         self.token = None
         self.token_exp = 0
+        self.disk = os.path.join(ground.CACHE_DIR, "opensky.json")
+        try:  # riparte subito con l'ultima fotografia, se recente (e risparmia crediti)
+            at = os.path.getmtime(self.disk)
+            if time.time() - at < 1500:
+                with open(self.disk, "rb") as f:
+                    self.data = f.read()
+                self.fetched_at = at
+                self.next_at = at + GLOBAL_INTERVAL
+        except OSError:
+            pass
 
     def _auth(self):
         if not CLIENT_ID:
@@ -115,6 +128,13 @@ class OpenSky:
                     self.data = body
                     self.fetched_at = time.time()
                     self.error = None
+                try:
+                    os.makedirs(ground.CACHE_DIR, exist_ok=True)
+                    with open(self.disk + ".tmp", "wb") as f:
+                        f.write(body)
+                    os.replace(self.disk + ".tmp", self.disk)
+                except OSError:
+                    pass
                 interval = GLOBAL_INTERVAL
                 # se i crediti scarseggiano rallenta
                 if self.remaining is not None and self.remaining < 40:
@@ -133,6 +153,7 @@ class OpenSky:
 
 
 opensky = OpenSky()
+STARTED = time.time()
 
 # Fonti live ADS-B (stesso formato readsb). Hanno limiti di richieste:
 # le alterniamo e, se una risponde 429, la mettiamo in pausa quanto chiede.
@@ -145,17 +166,31 @@ LIVE_SOURCES = [
      "sqk": "https://opendata.adsb.fi/api/v2/sqk/{sqk}", "block": 0},
 ]
 _rr = [0]
+_live_lock = threading.Lock()
 
 
 def live_get(kind, **kw):
     n = len(LIVE_SOURCES)
     for i in range(n):
         src = LIVE_SOURCES[(_rr[0] + i) % n]
-        if time.time() < src["block"]:
+        with _live_lock:  # mai più di una richiesta al secondo per fonte
+            now = time.time()
+            if now < src["block"]:
+                continue
+            wait = max(0, src.get("next", 0) - now)
+            if wait > 6:
+                continue
+            src["next"] = now + wait + 1.1
+        if wait:
+            time.sleep(wait)
+        try:
+            st, h, b = curl(src[kind].format(**kw), timeout=12)
+        except Exception as e:
+            print(f"[{src['name']}] {e}")
             continue
-        st, h, b = curl(src[kind].format(**kw), timeout=20)
         if st == 429:
-            wait = int(h.get("retry-after", "60"))
+            ra = h.get("retry-after", "")
+            wait = int(ra) if ra.isdigit() else 60
             src["block"] = time.time() + max(wait, 30)
             print(f"[{src['name']}] limite di richieste raggiunto, pausa di {wait}s")
             continue
@@ -172,35 +207,97 @@ _cache = {}
 _cache_lock = threading.Lock()
 
 
-def cached(key, ttl, fn):
-    now = time.time()
+_key_locks = {}
+
+
+def cached(key, ttl, fn, stale=600):
+    """Cache con una sola richiesta alla volta per chiave.
+
+    Se la fonte non risponde (errore o None) restituisce l'ultimo dato buono,
+    finché non è più vecchio di `stale` secondi oltre la scadenza."""
+    def fresh():
+        with _cache_lock:
+            return _cache.get(key)
+    hit = fresh()
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
     with _cache_lock:
-        hit = _cache.get(key)
-        if hit and now - hit[0] < ttl:
+        lock = _key_locks.setdefault(key, threading.Lock())
+    with lock:
+        hit = fresh()  # nel frattempo un'altra richiesta può averlo scaricato
+        if hit and time.time() - hit[0] < ttl:
             return hit[1]
-    val = fn()
-    with _cache_lock:
-        _cache[key] = (now, val)
-        if len(_cache) > 5000:
-            for k in sorted(_cache, key=lambda k: _cache[k][0])[:1000]:
-                _cache.pop(k, None)
-    return val
+        try:
+            val = fn()
+        except Exception:
+            val = None
+            if not hit:
+                raise
+        if val is None:
+            return hit[1] if hit and time.time() - hit[0] < ttl + stale else None
+        with _cache_lock:
+            _cache[key] = (time.time(), val)
+            if len(_cache) > 3000:
+                for k in sorted(_cache, key=lambda k: _cache[k][0])[:1000]:
+                    _cache.pop(k, None)
+                    _key_locks.pop(k, None)
+        return val
 
 
 class Handler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 40  # una connessione muta non può tenere occupato il server
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
+                      ".webmanifest": "application/manifest+json", ".js": "text/javascript"}
+
     def __init__(self, *a, **kw):
-        super().__init__(*a, directory=ROOT, **kw)
+        super().__init__(*a, directory=WEB, **kw)
 
     def log_message(self, fmt, *args):
-        if not self.path.startswith("/api/"):
-            return
-        super().log_message(fmt, *args)
+        # solo gli errori: un registro infinito riempirebbe il disco
+        if len(args) > 1 and str(args[1]).startswith("5"):
+            super().log_message(fmt, *args)
 
     def end_headers(self):
-        if not self.path.startswith("/api/"):
-            # la pagina va sempre ricaricata aggiornata (telefoni e browser la tengono in cache)
+        if self.path.startswith("/api/"):
+            # l'app può stare su un altro indirizzo (es. GitHub Pages): i dati sono pubblici
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Expose-Headers", "X-Fetched-At, X-Next-At, X-Credits, X-Error")
+        elif self.path.startswith(("/vendor/", "/img/", "/icons/")):
+            self.send_header("Cache-Control", "public, max-age=604800")
+        else:
             self.send_header("Cache-Control", "no-cache, must-revalidate")
+        self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "86400")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except (ConnectionError, TimeoutError, socket.timeout):
+            self.close_connection = True  # il telefono ha chiuso o cambiato rete: normale
+
+    def send_bytes(self, body, ctype, status=200, extra=None):
+        zipped = len(body) > 1200 and ctype != "image/png" and "gzip" in (self.headers.get("Accept-Encoding") or "")
+        if zipped:
+            body = gzip.compress(body, 5)
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        if zipped:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, str(v))
+        self.end_headers()
+        self.wfile.write(body)
 
     def is_owner(self):
         """Solo chi usa il Mac stesso può cambiare le impostazioni (non il telefono né il link pubblico)."""
@@ -209,15 +306,11 @@ class Handler(SimpleHTTPRequestHandler):
         return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
     def send_json(self, body, status=200, extra=None):
+        if body is None:
+            body, status = {"error": "dato non disponibile"}, 502
         if isinstance(body, (dict, list)):
-            body = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Cache-Control", "no-store")
-        for k, v in (extra or {}).items():
-            self.send_header(k, str(v))
-        self.end_headers()
-        self.wfile.write(body)
+            body = json.dumps(body, separators=(",", ":")).encode()
+        self.send_bytes(body, "application/json", status, {"Cache-Control": "no-store", **(extra or {})})
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
@@ -241,20 +334,16 @@ class Handler(SimpleHTTPRequestHandler):
 
                 def f():
                     return live_get("point", lat=lat, lon=lon, r=r)
-                b = cached(("reg", lat, lon, r), 6, f)
-                if b is None:
-                    with _cache_lock:
-                        _cache.pop(("reg", lat, lon, r), None)
-                    b = b'{"ac":[]}'
-                return self.send_json(b)
+                b = cached(("reg", lat, lon, r), 6, f, stale=30)
+                return self.send_json(b or b'{"ac":[]}')
 
             if p.startswith("/api/route/"):
                 cs = urllib.parse.quote(p.rsplit("/", 1)[1].strip().upper())
 
                 def f():
                     st, _, b = curl(f"https://api.adsbdb.com/v0/callsign/{cs}", timeout=15)
-                    return b if st in (200, 404) else b'{"response":"error"}'
-                return self.send_json(cached(("route", cs), 3600, f))
+                    return b if st in (200, 404) else None  # gli errori temporanei non vanno in cache
+                return self.send_json(cached(("route", cs), 3600, f, stale=86400) or {"response": "error"})
 
             if p.startswith("/api/aircraft/"):
                 hx = urllib.parse.quote(p.rsplit("/", 1)[1].strip().upper())
@@ -332,17 +421,13 @@ class Handler(SimpleHTTPRequestHandler):
                 r = dict(r)
                 if oid.startswith("fi") and r.get("kind") == "train":
                     r.update(cached(("fitrain", oid), 30,
-                                    lambda: ground.finland_train(r["trainNumber"], r["departureDate"])))
+                                    lambda: ground.finland_train(r["trainNumber"], r["departureDate"])) or {})
                 return self.send_json(r)
 
             if p.startswith("/api/tle/"):
                 g = p.rsplit("/", 1)[1]
                 body = ground.tle(g)
-                self.send_response(200)
-                self.send_header("Content-Type", "text/plain")
-                self.end_headers()
-                self.wfile.write(body)
-                return
+                return self.send_bytes(body, "text/plain")
 
             if p == "/api/status":
                 cfg = ground.load_config()
@@ -350,6 +435,7 @@ class Handler(SimpleHTTPRequestHandler):
                                        "opensky": {"fetched": int(opensky.fetched_at), "credits": opensky.remaining,
                                                    "error": opensky.error},
                                        "lightning": world.lightning.status(),
+                                       "ok": True, "uptime": int(time.time() - STARTED),
                                        "can_config": self.is_owner(),
                                        "aisstream_key_set": bool(cfg.get("aisstream_key") or os.environ.get("AISSTREAM_API_KEY"))})
 
@@ -363,9 +449,10 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as e:
             return self.send_json({"error": str(e)}, 502)
 
-        if p == "/":
-            self.path = "/index.html"
-        elif p != "/index.html":  # serve solo la pagina, nessun altro file della cartella
+        if p.startswith("/api/"):
+            return self.send_json({"error": "non trovato"}, 404)
+        # dalla cartella web/ si serve tutto tranne i file nascosti e gli elenchi di cartelle
+        if any(part.startswith(".") for part in p.split("/")) or (p != "/" and p.endswith("/")):
             return self.send_json({"error": "non disponibile"}, 404)
         return super().do_GET()
 
@@ -393,11 +480,9 @@ class Handler(SimpleHTTPRequestHandler):
             body = cached(("rv", h, z, x, y), 1800, f)
         else:
             return self.send_json({"error": "immagine sconosciuta"}, 404)
-        self.send_response(200)
-        self.send_header("Content-Type", "image/png")
-        self.send_header("Cache-Control", "max-age=600")
-        self.end_headers()
-        self.wfile.write(body)
+        if not body:
+            return self.send_json({"error": "immagine non disponibile"}, 502)
+        return self.send_bytes(body, "image/png", 200, {"Cache-Control": "max-age=600"})
 
     def do_POST(self):
         if self.path == "/api/routes":
@@ -411,6 +496,9 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"error": "non trovato"}, 404)
         if not self.is_owner():
             return self.send_json({"error": "le impostazioni si cambiano solo dal Mac"}, 403)
+        origin = self.headers.get("Origin")
+        if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
+            return self.send_json({"error": "richiesta da un altro sito rifiutata"}, 403)
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
         cfg = ground.load_config()
@@ -423,21 +511,49 @@ class Handler(SimpleHTTPRequestHandler):
         return self.send_json({"ok": True})
 
 
-if __name__ == "__main__":
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 128
+
+
+def watchdog(threads):
+    """Ogni 30 secondi controlla che ogni lavoro in sottofondo sia vivo e riavvia chi si è fermato."""
+    while True:
+        time.sleep(30)
+        try:
+            ground.watchdog()
+            for name, (t, target) in list(threads.items()):
+                if not t.is_alive():
+                    print(f"[watchdog] {name} si era fermato: lo riavvio")
+                    t = threading.Thread(target=target, daemon=True)
+                    t.start()
+                    threads[name] = (t, target)
+        except Exception as e:
+            print("[watchdog]", e)
+
+
+def main():
     ground.curl = curl
     extra.register()
     ground.start()
-    world.start()
-    routes.start()
-    threading.Thread(target=opensky.loop, daemon=True).start()
-    mode = "account OpenSky" if CLIENT_ID else "anonimo"
-    print(f"Mappamondo voli live -> http://localhost:{PORT}   (OpenSky {mode}, "
-          f"globale ogni {GLOBAL_INTERVAL}s)")
+    threads = {}
+    for name, target in (("opensky", opensky.loop), ("fulmini", world.lightning.loop), ("tratte", routes.loop)):
+        t = threading.Thread(target=target, daemon=True)
+        t.start()
+        threads[name] = (t, target)
+    threading.Thread(target=watchdog, args=(threads,), daemon=True).start()
+    print(f"Mappamondo Live -> http://localhost:{PORT}   (OpenSky {'con account' if CLIENT_ID else 'anonimo'}, "
+          f"globale ogni {GLOBAL_INTERVAL}s)", flush=True)
     if HOST != "127.0.0.1":
         try:
             ip = subprocess.run(["ipconfig", "getifaddr", "en0"], capture_output=True, text=True).stdout.strip()
             if ip:
-                print(f"Dal telefono (stessa rete Wi-Fi) -> http://{ip}:{PORT}")
+                print(f"Dal telefono (stessa rete Wi-Fi) -> http://{ip}:{PORT}", flush=True)
         except Exception:
             pass
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    Server((HOST, PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
