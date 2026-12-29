@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { api, net, every, wake, imgUrls, setServer, probe } from './net.js';
+import { api, net, every, wake, imgUrls, setServer, probe, seaView, seaItems } from './net.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
@@ -326,27 +326,41 @@ every(isPhone() ? 8000 : 5000, async ()=>{
 
 // ---- navi, treni, trasporto urbano
 async function pollLayer(kind){
-  const zoomed = kind === 'transit' && camera.position.length() < 1.7, at = zoomed ? toLatLon(camera.position) : null;
+  const zoomed = (kind === 'transit' || kind === 'ship') && camera.position.length() < 1.7, at = zoomed ? toLatLon(camera.position) : null;
   if (!filt[kind].on && !(kind === 'train' && placeF.q)) return;
   try{
     const j = await api('/api/layer/'+kind+(at ? `?near=${at.lat.toFixed(1)},${at.lon.toFixed(1)},${Math.ceil((camera.position.length()-1)*45)+3}` : ''), {timeout:20000});
+    const seen = ingestItems(kind, j.items);
+    for (const [k,o] of objs) if (o.kind===kind && !seen.has(k) && o !== selected && (o.sea ? nowSrc()-(o.t||0) > 1800 : !j.partial || Date.now()-(o.seen||0) > 300000)) objs.delete(k);
+    if (j.items.length) ready();
+  }catch(e){}
+}
+function ingestItems(kind, items, sea){
     const seen = new Set();
-    for (const [id,sub,lat,lon,spd,hdg,t,name,from,to,depT,arrT,delay] of j.items){
+    for (const [id,sub,lat,lon,spd,hdg,t,name,from,to,depT,arrT,delay] of items){
       const o = getObj(kind, id); seen.add(o.key);
       if (o.t && t && t < o.t){ o.seen = Date.now(); continue; }
       if (t !== o.t) touchTrail(o, lat, lon, 0);
-      Object.assign(o, {sub, lat, lon, spd, hdg, t, name, from, to, depT, arrT, delay, seen:Date.now()});
+      Object.assign(o, {sub, lat, lon, spd, hdg, t, name, from, to, depT, arrT, delay, seen:Date.now()}); if (sea) o.sea = true;
     }
-    for (const [k,o] of objs) if (o.kind===kind && !seen.has(k) && o !== selected && (!j.partial || Date.now()-(o.seen||0) > 180000)) objs.delete(k);
-    if (j.items.length) ready();
-  }catch(e){}
+    return seen;
 }
 
 async function pollAirx(){ if (!filt.air.on) return; try{ ingestAdsb(await api('/api/airx', {timeout:40000})); }catch(e){} }
 every(60000, pollAirx);
-every(15000, () => pollLayer('train')); every(30000, () => pollLayer('ship'));
-let transitAt = 0;   // bus e tram: spesso solo da vicino, da lontano sono puntini
-every(5000, async () => { const wait = camera.position.length() < 1.7 ? 10000 : 60000; if (Date.now() - transitAt < wait) return; transitAt = Date.now(); await pollLayer('transit'); }); pollLayer('balloon');   // SondeHub: una lettura quando serve, mai a ripetizione
+every(15000, () => pollLayer('train')); every(5000, shipJob());
+// bus, tram e navi: spesso solo da vicino, da lontano sono puntini; subito se entri o esci da una zona
+function zoomJob(kind, near, far){ let at = 0, was = null, where = null;
+  return async () => { const c = camera.position, close = c.length() < 1.7, here = toLatLon(c);
+    const moved = close && where && hav(here.lat, here.lon, where.lat, where.lon) > (c.length()-1)*2.5e6;
+    if (close === was && !moved && Date.now() - at < (close ? near : far)) return;
+    at = Date.now(); was = close; where = here; await pollLayer(kind); }; }
+// navi: da lontano quelle del server, da vicino tutte quelle della zona inquadrata
+function shipJob(){ const far = zoomJob('ship', 60000, 120000);
+  return async () => { far(); const d = camera.position.length(); if (!filt.ship.on || d > 1.6) return;
+    const c = toLatLon(camera.position); await seaView(c.lat, c.lon, (d-1)*32);
+    const a = seaItems(); if (a.length){ ingestItems('ship', a, true); ready(); } }; }
+every(5000, zoomJob('transit', 10000, 60000)); pollLayer('balloon');   // SondeHub: una lettura quando serve, mai a ripetizione
 
 // ---- satelliti (TLE CelesTrak + SGP4 nel browser)
 const satLoaded = {};
@@ -770,31 +784,11 @@ function updateLayerCounts(){
 }
 buildLayers(); wireAirFilter();
 
-// stato fonti + chiave aisstream
+// stato delle fonti
 let status = null;
 async function pollStatus(){
   try{ status = await api('/api/status'); }catch(e){ return; }
-  const ais = status.sources.find(s=>s.name.startsWith('aisstream'));
-  const n = $('aisnote');
-  if (!status.aisstream_key_set && !status.can_config){
-    n.innerHTML = 'Ora: Mar Baltico, Norvegia, Olanda, Helsinki e Boston.';
-  } else if (!status.aisstream_key_set){
-    n.innerHTML = `Ora: Mar Baltico, Norvegia e Boston. Per le navi di <b>tutto il mondo</b> serve una chiave gratuita di
-      <a href="https://aisstream.io/authenticate" target="_blank" rel="noopener">aisstream.io</a> (accesso con GitHub, poi “API Keys”).
-      <div class="keyrow"><input type="password" id="aiskey" placeholder="Incolla qui la chiave API"><button class="tg" id="aissave">Salva</button></div>`;
-    $('aissave').onclick = async () => {
-      const v = $('aiskey').value.trim(); if (!v) return;
-      await fetch(net.server+'/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({aisstream_key:v})});
-      n.textContent = 'Chiave salvata, mi collego…'; setTimeout(pollStatus, 4000);
-    };
-  } else {
-    n.innerHTML = ais?.connected ? `Mondo intero via aisstream.io: <b>${fmt(ais.count)}</b> navi (${fmt(ais.msgs)} messaggi ricevuti)`
-      : `aisstream.io: connessione in corso…${ais?.error ? ' <span style="color:var(--bad)">'+esc(ais.error)+'</span> <button class="tg" id="aisreset">Cambia chiave</button>' : ''}`;
-    const rb = $('aisreset'); if (rb && !status.can_config) rb.remove(); else if (rb) rb.onclick = async () => {
-      await fetch(net.server+'/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({aisstream_key:''})});
-      pollStatus();
-    };
-  }
+$('aisnote').innerHTML = 'Avvicinati a un mare o a un porto: compaiono tutte le navi della zona, in tutto il mondo. Dati Open Waters AIS e AISHub.';
 }
 every(15000, pollStatus);
 
@@ -1899,9 +1893,9 @@ setInterval(renderLive, 2000);
 function renderHealth(){
   if (page !== 'more') return;
   const st = renderLive();
-  const rows = (status?.sources || []).map(s => { const a = s.ok_at ? Date.now()/1000 - s.ok_at : null, off = /aisstream/.test(s.name) && !status.aisstream_key_set;
-    const c = off ? 'wait' : s.error || a == null || a > 600 ? 'off' : 'ok';
-    return `<div class="hrow"><i class="${c}"></i><span>${esc(s.name)}</span><em>${off ? 'serve la chiave' : [s.count != null ? fmt(s.count) : '', a != null ? ago(s.ok_at) : 'in attesa'].filter(Boolean).join(' · ')}</em></div>`; }).join('');
+  const rows = (status?.sources || []).map(s => { const a = s.ok_at ? Date.now()/1000 - s.ok_at : null;
+    const c = s.error || a == null || a > 600 ? 'off' : 'ok';
+    return `<div class="hrow"><i class="${c}"></i><span>${esc(s.name)}</span><em>${[s.count != null ? fmt(s.count) : '', a != null ? ago(s.ok_at) : 'in attesa'].filter(Boolean).join(' · ')}</em></div>`; }).join('');
   $('health').innerHTML = `<div class="hrow big"><i class="${st}"></i><span>${esc($('live').title)}</span></div>${rows}`;
 }
 setInterval(renderHealth, 5000);
@@ -1942,7 +1936,7 @@ function hudTick(){
     const ago = Math.round((Date.now()/1000 - globalMeta.fetched)/60);
     const nxt = Math.max(0, Math.round((globalMeta.next - Date.now()/1000)/60));
     $('src').innerHTML = `<b>Aerei</b>: OpenSky (mondo${globalMeta.fetched ? `, agg. ${ago} min fa, prossimo tra ${nxt} min` : ''}) + adsb.lol/adsb.fi (live) · rotte adsbdb · aerei hexdb.io<br>
-      <b>Navi</b>: Digitraffic (Baltico), Entur, MBTA, HSL, OVapi${status?.aisstream_key_set?', aisstream.io (mondo)':''}<br>
+      <b>Navi</b>: <a href="https://openwaters.io/ais/" target="_blank" rel="noopener">Open Waters AIS</a>, <a href="https://www.aishub.net" target="_blank" rel="noopener">AISHub</a>, Kystverket e BarentsWatch (dati norvegesi con licenza NLOD), Digitraffic, Entur, MBTA<br>
       <b>Treni</b>: ViaggiaTreno (Italia, posizione stimata), VR/Digitraffic, HSL, Amtraker (Amtrak, VIA Rail, Brightline), Entur, MBTA<br>
       <b>Bus/tram/metro</b>: OVapi (Paesi Bassi), HSL (Helsinki), Entur (Norvegia), MBTA (Boston) · <b>Sonde</b>: SondeHub · <b>Satelliti</b>: CelesTrak · <b>Lanci</b>: Launch Library 2<br>
       <b>Meteo</b>: nuvole matteason/EUMETSAT, radar RainViewer, pioggia NASA IMERG, temperatura e vento Open-Meteo, fulmini Blitzortung, allerte NWS/SPC, cicloni GDACS<br>

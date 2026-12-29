@@ -13,19 +13,17 @@ import base64
 import json
 import math
 import os
-import socket
-import ssl
 import struct
 import threading
 import time
 import urllib.parse
+import zlib
 from datetime import datetime, timezone
 
 UA = "live-world-globe/1.0"
 ROOT = os.path.dirname(os.path.abspath(__file__))
-# DATA_DIR: dove salvare cache e configurazione (utile in cloud con un disco persistente)
+# DATA_DIR: dove salvare la cache
 DATA_DIR = os.environ.get("DATA_DIR") or ROOT
-CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
 CACHE_DIR = os.path.join(DATA_DIR, "cache")
 
 curl = None  # impostato da server.py
@@ -35,21 +33,7 @@ curl = None  # impostato da server.py
 LITE = os.environ.get("LITE", "1" if os.environ.get("RENDER") else "") == "1"
 
 
-def load_config():
-    try:
-        with open(CONFIG_PATH) as f:
-            return json.load(f)
-    except Exception:
-        return {}
-
-
-def save_config(cfg):
-    with open(CONFIG_PATH, "w") as f:
-        json.dump(cfg, f, indent=2)
-    try:
-        os.chmod(CONFIG_PATH, 0o600)
-    except Exception:
-        pass
+MAX_ON_PHONE = 4000  # navi per risposta
 
 
 def iso2ts(s):
@@ -178,187 +162,68 @@ class DigitrafficAIS(Source):
         return out
 
 
-# ---------------------------------------------------------------- navi: aisstream.io (mondo, serve chiave gratuita)
-class AISStream(Source):
-    name = "aisstream.io (mondo)"
+# ---------------------------------------------------------------- navi: Norvegia (Kystverket, dati aperti NLOD)
+class NorwayAIS(Source):
+    name = "Kystverket (Norvegia)"
+    interval = 180
 
-    def __init__(self):
-        super().__init__()
-        self.static = {}
-        self.key = None
-        self.msgs = 0
-        self.connected = False
-
-    def status(self):
-        s = super().status()
-        s.update(connected=self.connected, has_key=bool(self.key), msgs=self.msgs)
-        return s
-
-    def loop(self):
-        while True:
-            self.key = load_config().get("aisstream_key") or os.environ.get("AISSTREAM_API_KEY")
-            if not self.key:
-                self.connected = False
-                time.sleep(3)
+    def fetch(self):
+        j = getjson("https://kystdatahuset.kystverket.no/ws/api/ais/realtime/geojson", timeout=60)
+        out = {}
+        for f in j["features"]:
+            p, c = f["properties"], f["geometry"]["coordinates"]
+            if not c:
                 continue
-            try:
-                self.run_ws()
-            except Exception as e:
-                self.error = str(e)[:200]
-                print(f"[aisstream] disconnesso: {e}")
-            self.connected = False
-            time.sleep(10)
+            lon, lat = c[-1] if isinstance(c[0], list) else c
+            cog, sog, th = p.get("cog"), p.get("speed"), p.get("true_heading")
+            key = str(p["mmsi"])
+            out[key] = {
+                "id": key, "kind": "ship", "sub": ship_sub(p.get("ship_type")), "lat": lat, "lon": lon,
+                "spd": sog * 0.514444 if sog and sog < 102 else 0,
+                "hdg": cog if cog is not None and cog < 360 else (th if th and th < 360 else None),
+                "t": iso2ts((p.get("date_time_utc") or "") + "+00:00") or time.time(), "name": (p.get("ship_name") or "").strip(),
+                "src": "Kystverket (NLOD)", "mmsi": p["mmsi"], "imo": p.get("imo") or None, "callsign": p.get("callsign"),
+                "shipType": p.get("ship_type"), "dest": (p.get("destination") or "").strip(), "navStat": p.get("status"),
+                "draught": p.get("draught") or None, "dims": [p.get("length"), 0, p.get("breadth"), 0],
+                "trueHdg": th if th and th < 360 else None,
+            }
+        return out
 
-    def run_ws(self):
-        host = "stream.aisstream.io"
-        try:
-            ctx = ssl.create_default_context(cafile="/etc/ssl/cert.pem")
-        except Exception:
-            ctx = ssl.create_default_context()
-        s = ctx.wrap_socket(socket.create_connection((host, 443), timeout=30), server_hostname=host)
-        k = base64.b64encode(os.urandom(16)).decode()
-        s.sendall((f"GET /v0/stream HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                   f"Sec-WebSocket-Key: {k}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
-        buf = b""
-        while b"\r\n\r\n" not in buf:
-            chunk = s.recv(4096)
-            if not chunk:
-                raise RuntimeError("handshake fallito")
-            buf += chunk
-        head, buf = buf.split(b"\r\n\r\n", 1)
-        if b" 101 " not in head.split(b"\r\n")[0]:
-            raise RuntimeError(head.split(b"\r\n")[0].decode())
-        sub = {"APIKey": self.key, "BoundingBoxes": [[[-90, -180], [90, 180]]],
-               "FilterMessageTypes": ["PositionReport", "StandardClassBPositionReport",
-                                      "ExtendedClassBPositionReport", "ShipStaticData", "StaticDataReport"]}
-        self._send(s, json.dumps(sub).encode(), 1)
-        self.connected = True
-        self.error = None
-        print("[aisstream] connesso, ricevo navi da tutto il mondo")
-        s.settimeout(90)
-        frag = b""
-        last_prune = time.time()
-        while True:
-            while True:
-                fr = self._parse(buf)
-                if fr:
-                    break
-                chunk = s.recv(262144)
-                if not chunk:
-                    raise RuntimeError("connessione chiusa (chiave non valida?)")
-                buf += chunk
-            fin, op, payload, buf = fr
-            if op == 9:
-                self._send(s, payload, 10)
-                continue
-            if op == 8:
-                raise RuntimeError("chiuso dal server: " + payload[2:].decode(errors="replace"))
-            if op in (0, 1, 2):
-                frag += payload
-                if not fin:
-                    continue
-                msg, frag = frag, b""
-                try:
-                    self.handle(json.loads(msg))
-                except Exception:
-                    pass
-            if time.time() - last_prune > 60:
-                last_prune = time.time()
-                cut = time.time() - 1800
-                with self.lock:
-                    for kk in [kk for kk, r in self.records.items() if r["t"] < cut]:
-                        del self.records[kk]
-                    if len(self.static) > 120000:  # anagrafica navi: tieni solo quelle visibili
-                        self.static = {m: v for m, v in self.static.items() if str(m) in self.records}
-                self.ok_at = time.time()
 
-    @staticmethod
-    def _send(s, payload, op):
-        mask = os.urandom(4)
-        n = len(payload)
-        hdr = bytes([0x80 | op])
-        if n < 126:
-            hdr += bytes([0x80 | n])
-        elif n < 65536:
-            hdr += bytes([0x80 | 126]) + struct.pack(">H", n)
-        else:
-            hdr += bytes([0x80 | 127]) + struct.pack(">Q", n)
-        s.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+# ---------------------------------------------------------------- websocket minimale (usato per i fulmini)
+def ws_send(s, payload, op):
+    mask = os.urandom(4)
+    n = len(payload)
+    hdr = bytes([0x80 | op])
+    if n < 126:
+        hdr += bytes([0x80 | n])
+    elif n < 65536:
+        hdr += bytes([0x80 | 126]) + struct.pack(">H", n)
+    else:
+        hdr += bytes([0x80 | 127]) + struct.pack(">Q", n)
+    s.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
 
-    @staticmethod
-    def _parse(buf):
-        if len(buf) < 2:
+
+def ws_parse(buf, pos=0):
+    """Un messaggio websocket da buf[pos:]: (fine, tipo, contenuto, nuova posizione) oppure None."""
+    have = len(buf) - pos
+    if have < 2:
+        return None
+    b0, b1 = buf[pos], buf[pos + 1]
+    n, i = b1 & 0x7F, 2
+    if n == 126:
+        if have < 4:
             return None
-        fin = buf[0] & 0x80
-        op = buf[0] & 0x0F
-        n = buf[1] & 0x7F
-        i = 2
-        if n == 126:
-            if len(buf) < 4:
-                return None
-            n = struct.unpack(">H", buf[2:4])[0]
-            i = 4
-        elif n == 127:
-            if len(buf) < 10:
-                return None
-            n = struct.unpack(">Q", buf[2:10])[0]
-            i = 10
-        if buf[1] & 0x80:
-            i += 4  # il server non dovrebbe mascherare, ma nel caso salta la maschera
-        if len(buf) < i + n:
+        n, i = int.from_bytes(buf[pos + 2:pos + 4], "big"), 4
+    elif n == 127:
+        if have < 10:
             return None
-        return bool(fin), op, buf[i:i + n], buf[i + n:]
-
-    def handle(self, m):
-        self.msgs += 1
-        typ = m.get("MessageType")
-        md = m.get("MetaData", {})
-        mmsi = str(md.get("MMSI") or "")
-        if not mmsi:
-            return
-        body = m.get("Message", {}).get(typ, {})
-        if typ in ("ShipStaticData", "StaticDataReport"):
-            st = self.static.setdefault(mmsi, {})
-            if typ == "ShipStaticData":
-                dim = body.get("Dimension") or {}
-                eta = body.get("Eta") or {}
-                st.update(name=(body.get("Name") or "").strip(), shipType=body.get("Type"),
-                          callsign=(body.get("CallSign") or "").strip(), imo=body.get("ImoNumber") or None,
-                          dest=(body.get("Destination") or "").strip(),
-                          draught=body.get("MaximumStaticDraught"),
-                          dims=[dim.get("A"), dim.get("B"), dim.get("C"), dim.get("D")],
-                          eta=f"{eta.get('Day', 0):02d}/{eta.get('Month', 0):02d} {eta.get('Hour', 0):02d}:{eta.get('Minute', 0):02d}" if eta.get("Month") else None)
-            else:
-                ra, rb = body.get("ReportA") or {}, body.get("ReportB") or {}
-                if ra.get("Valid") and ra.get("Name"):
-                    st["name"] = ra["Name"].strip()
-                if rb.get("Valid"):
-                    dim = rb.get("Dimension") or {}
-                    st.update(shipType=rb.get("ShipType"), callsign=(rb.get("CallSign") or "").strip(),
-                              dims=[dim.get("A"), dim.get("B"), dim.get("C"), dim.get("D")])
-            with self.lock:
-                r = self.records.get(mmsi)
-                if r:
-                    r.update(st)
-                    r["sub"] = ship_sub(r.get("shipType"))
-            return
-        lat, lon = md.get("latitude"), md.get("longitude")
-        if lat is None or lon is None or abs(lat) > 90 or abs(lon) > 180:
-            return
-        sog, cog, th = body.get("Sog"), body.get("Cog"), body.get("TrueHeading")
-        st = self.static.get(mmsi, {})
-        rec = {
-            "id": mmsi, "kind": "ship", "sub": ship_sub(st.get("shipType")), "lat": lat, "lon": lon,
-            "spd": sog * 0.514444 if sog is not None and sog < 102 else 0,
-            "hdg": cog if cog is not None and cog < 360 else (th if th is not None and th < 360 else None),
-            "trueHdg": th if th is not None and th < 360 else None,
-            "t": iso2ts(md.get("time_utc")) or time.time(),
-            "name": st.get("name") or (md.get("ShipName") or "").strip(),
-            "src": "aisstream.io", "mmsi": int(mmsi), "navStat": body.get("NavigationalStatus"),
-        }
-        rec.update({k: v for k, v in st.items() if k != "name"})
-        with self.lock:
-            self.records[mmsi] = rec
+        n, i = int.from_bytes(buf[pos + 2:pos + 10], "big"), 10
+    if b1 & 0x80:
+        i += 4  # il server non dovrebbe mascherare, ma nel caso salta la maschera
+    if have < i + n:
+        return None
+    return bool(b0 & 0x80), b0 & 0x0F, bytes(buf[pos + i:pos + i + n]), pos + i + n
 
 
 # ---------------------------------------------------------------- treni: Finlandia (VR, Digitraffic)
@@ -502,7 +367,7 @@ class MBTA(Source):
 
 SOURCES = {
     "digitraffic_ais": DigitrafficAIS(),
-    "aisstream": AISStream(),
+    "no_ais": NorwayAIS(),
     "fi_trains": FinlandTrains(),
     "amtraker": Amtraker(),
     "entur": Entur(),
@@ -555,7 +420,16 @@ def layer(kind, near=None):
         la, lo, d = near
         dx = d / max(0.2, math.cos(math.radians(la)))
         recs = [r for r in recs if abs(r["lat"] - la) < d and abs((r["lon"] - lo + 540) % 360 - 180) < dx]
-    return {"now": int(time.time()), "items": compact(recs, kind), "partial": bool(near)}
+    total = len(recs)
+    if kind == "ship" and total > MAX_ON_PHONE:  # sul telefono bastano: prima le navi di linea e in movimento
+        big = {"cargo": 0, "tanker": 0, "passeggeri": 0}
+        recs = [r for r in recs if r["kind"] == "ship"]
+        total = len(recs)
+        # l'ordine per codice (mescolato) è stabile: da una richiesta all'altra restano le stesse navi
+        recs.sort(key=lambda r: (big.get(r["sub"], 1) + ((r.get("spd") or 0) < 0.5), zlib.crc32(r["id"].encode())))
+        recs = recs[:MAX_ON_PHONE]
+    items = compact(recs, kind)
+    return {"now": int(time.time()), "items": items, "partial": bool(near) or len(items) < total and kind == "ship", "total": total}
 
 
 def find(obj_id):

@@ -644,8 +644,7 @@ def sonde_track(serial):
 
 def register():
     if ground.LITE:
-        keep = ("aisstream",) if os.environ.get("AISSTREAM_API_KEY") else ()
-        for k in [k for k in ground.SOURCES if k not in keep]:
+        for k in [k for k in ground.SOURCES if k != "no_ais"]:
             del ground.SOURCES[k]
         nl = NLTransit()
         nl.interval = 45

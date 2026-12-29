@@ -10,7 +10,7 @@ chiamate dirette dal browser:
   - adsbdb.com       -> rotta del volo (aeroporto di partenza / arrivo)
   - hexdb.io         -> dettagli aereo (modello, costruttore, proprietario)
 
-  - Navi: Digitraffic (Baltico), Entur, MBTA e aisstream.io (mondo, chiave gratuita)
+  - Navi: Kystverket (Norvegia), Digitraffic (Baltico), Entur, MBTA; il resto del mondo lo legge l'app da Open Waters AIS
   - Treni: Digitraffic/VR, Amtraker (Amtrak, VIA Rail, Brightline), Entur, MBTA
   - Bus, tram e metro: Entur (Norvegia), MBTA (Boston)
   - Satelliti: CelesTrak (orbite calcolate in tempo reale nel browser)
@@ -363,12 +363,6 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def is_owner(self):
-        """Solo chi usa il Mac stesso può cambiare le impostazioni (non il telefono né il link pubblico)."""
-        if self.headers.get("Cf-Connecting-Ip") or self.headers.get("X-Forwarded-For"):
-            return False
-        return self.client_address[0] in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
-
     def send_json(self, body, status=200, extra=None):
         if body is None:
             body, status = {"error": "dato non disponibile"}, 502
@@ -499,14 +493,11 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_bytes(body, "text/plain")
 
             if p == "/api/status":
-                cfg = ground.load_config()
                 return self.send_json({"sources": ground.status(), "lite": ground.LITE,
                                        "opensky": {"fetched": int(opensky.fetched_at), "credits": opensky.remaining,
                                                    "error": opensky.error},
                                        "lightning": world.lightning.status(),
-                                       "ok": True, "uptime": int(time.time() - STARTED),
-                                       "can_config": self.is_owner(),
-                                       "aisstream_key_set": bool(cfg.get("aisstream_key") or os.environ.get("AISSTREAM_API_KEY"))})
+                                       "ok": True, "uptime": int(time.time() - STARTED)})
 
             if p.startswith("/api/live/"):
                 hx = urllib.parse.quote(p.rsplit("/", 1)[1].strip().lower())
@@ -588,23 +579,7 @@ class Handler(SimpleHTTPRequestHandler):
                 found = routes.lookup_db(cs)
                 return self.send_json(found, 200) if found else self.send_json({"error": "tratte non preparate"}, 404)
             return self.send_json(routes.lookup(cs))
-        if self.path != "/api/config":
-            return self.send_json({"error": "non trovato"}, 404)
-        if not self.is_owner():
-            return self.send_json({"error": "le impostazioni si cambiano solo dal Mac"}, 403)
-        origin = self.headers.get("Origin")
-        if origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"):
-            return self.send_json({"error": "richiesta da un altro sito rifiutata"}, 403)
-        n = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
-        cfg = ground.load_config()
-        key = (body.get("aisstream_key") or "").strip()
-        if key:
-            cfg["aisstream_key"] = key
-        elif "aisstream_key" in body:
-            cfg.pop("aisstream_key", None)
-        ground.save_config(cfg)
-        return self.send_json({"ok": True})
+        return self.send_json({"error": "non trovato"}, 404)
 
 
 class Server(ThreadingHTTPServer):

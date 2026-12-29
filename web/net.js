@@ -71,10 +71,11 @@ export async function api(path, opt = {}){
       if (a.status === 'rejected' && !a.reason?.status && ++net.fails >= 3){ net.up = false; changed(); } else if (a.value) net.fails = 0;
       if (!a.value && !b.value) throw a.reason;
       net.lastOk = Date.now();
-      return {now: Date.now()/1000, items: [...(a.value?.items||[]), ...(b.value?.items||[])], partial: !a.value || !b.value || a.value.partial};
+      return {now: Date.now()/1000, items: [...(a.value?.items||[]), ...(b.value?.items||[])], partial: !a.value || !b.value || a.value.partial, total: a.value?.total};
     }
   }
-  if (net.up && (!net.lite || !/^\/api\/(layer|events|lightning|tle|sonde|wx|route|aircraft)\b/.test(path))){
+  const mine = path.startsWith('/api/obj/') && /Open Waters/.test(recs.get(decodeURIComponent(path.slice(9)))?.src || '');   // navi lette dal telefono
+  if (net.up && !mine && (!net.lite || !/^\/api\/(layer|events|lightning|tle|sonde|wx|route|aircraft)\b/.test(path))){
     try{
       const r = await http(net.server + path, opt);
       net.fails = 0; net.lastOk = Date.now();
@@ -195,7 +196,7 @@ async function layer(kind){
     recs.set(r.id, r);
     items.push([r.id, r.sub, r.lat, r.lon, r.spd, r.hdg, Math.floor(r.t||0), r.name||'', r.from||null, r.to||r.dest||null, null, null, r.delay ?? null]);
   }
-  if (recs.size > 20000) recs.clear();
+  if (recs.size > 60000) recs.clear();
   return {now: Date.now()/1000, items, partial: true};
 }
 
@@ -250,7 +251,7 @@ const EV = {
 };
 const SAT = /^(stations|visual|gnss|weather|starlink)$/;
 
-const NAMES = {ais:'Navi (Baltico)', fi:'Treni Finlandia', us:'Treni USA e Canada', no:'Norvegia: treni, bus, traghetti', bos:'Boston: bus, metro, treni', sonde:'Palloni sonda',
+const NAMES = {sea:'Navi del mondo (Open Waters)', ais:'Navi (Baltico)', fi:'Treni Finlandia', us:'Treni USA e Canada', no:'Norvegia: treni, bus, traghetti', bos:'Boston: bus, metro, treni', sonde:'Palloni sonda',
   'ev-quakes':'Terremoti', 'ev-eonet':'Incendi e vulcani', 'ev-cyclones':'Cicloni', 'ev-tornado':'Allerte tornado', 'ev-launches':'Lanci di razzi', radar:'Radar pioggia'};
 const DIRECT = [
   [/^\/api\/layer\/(\w+)$/, m => layer(m[1])],
@@ -274,7 +275,7 @@ const DIRECT = [
       const r = await http(`https://api.open-meteo.com/v1/forecast?latitude=${c.map(x=>x[0])}&longitude=${c.map(x=>x[1])}&current=temperature_2m,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation,weather_code&wind_speed_unit=ms`, {timeout:30000});
       r.forEach((g,k) => { const w = g.current||{}; p.push([...c[k], w.temperature_2m, w.wind_speed_10m, w.wind_direction_10m, w.cloud_cover, w.precipitation, w.weather_code]); }); }
     return {step, lats, lons, t: Date.now()/1000, p}; })],
-  [/^\/api\/status$/, () => ({direct: true, sources: Object.entries(net.direct).filter(([k]) => NAMES[k]).map(([k, s]) => ({name: NAMES[k], count: null, ok_at: s.ok/1000|0, error: s.error||null})), aisstream_key_set: false, can_config: false})],
+  [/^\/api\/status$/, () => ({direct: true, sources: Object.entries(net.direct).filter(([k]) => NAMES[k]).map(([k, s]) => ({name: NAMES[k], count: null, ok_at: s.ok/1000|0, error: s.error||null})), partial: true})],
 ];
 
 // immagini: dal server se c'è (tiene la copia), altrimenti dalla fonte
@@ -307,3 +308,48 @@ setInterval(tick, 500);
 addEventListener('online', wake);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
 addEventListener('pageshow', e => { if (e.persisted) wake(); });
+
+// ------------------------------------------------------------------ navi del mondo: Open Waters AIS (uso non commerciale, senza chiave)
+// Si chiede solo la zona inquadrata (al massimo 100 gradi quadrati), poi gli aggiornamenti arrivano da un unico collegamento.
+const sea = {box: null, at: 0, ws: null, asked: 0, busy: false, fresh: new Map()};
+const okH = h => h != null && h < 360 ? h : null;
+function seaPut(id, d){
+  const r = recs.get(id) || {id, kind:'ship', src:'Open Waters AIS · AISHub', mmsi:+id, name:'', spd:0, hdg:null};
+  for (const k in d) if (d[k] !== undefined && d[k] !== '') r[k] = d[k];
+  r.sub = shipSub(r.shipType); recs.set(id, r); if (r.lat != null) sea.fresh.set(id, r);
+}
+export function seaItems(){                          // le navi nuove o spostate dall'ultima chiamata
+  const a = [...sea.fresh.values()]; sea.fresh.clear();
+  return a.map(r => [r.id, r.sub, r.lat, r.lon, r.spd, r.hdg, Math.floor(r.t||0), r.name||'', null, r.dest||null, null, null, null]);
+}
+export async function seaView(lat, lon, half){
+  sea.asked = Date.now();
+  const h = Math.max(.6, Math.min(half, 5)), w = Math.min(h/Math.max(.25, Math.cos(lat*D2R)), 24.5/h), b = sea.box;
+  // la zona già chiesta va bene finché il centro resta nella sua parte interna e non cambia molto lo zoom
+  const inside = b && Math.abs(lat-b.lat) < b.h*.45 && Math.abs(lon-b.lon) < b.w*.45 && h < b.h*1.6 && h > b.h*.25;
+  if (sea.busy || (inside && Date.now() - sea.at < 6e5) || Date.now() - sea.at < 8000) return;
+  sea.busy = true; sea.at = Date.now();
+  const box = [Math.max(-89, lat-h), Math.max(-180, lon-w), Math.min(89, lat+h), Math.min(180, lon+w)].map(x => +x.toFixed(3));
+  try{
+    const j = await http(`https://ais.openwaters.io/v1/vessels?bbox=${box}&max_age=30m&max_age_moving=30m&kind=vessel`, {timeout: 25000});
+    sea.box = {lat, lon, h, w}; net.direct.sea = {ok: Date.now()}; net.lastOk = Date.now();
+    for (const f of j.features || []){ const p = f.properties, c = f.geometry?.coordinates; if (!c) continue;
+      seaPut(String(p.mmsi), {lat:c[1], lon:c[0], spd:p.sog != null && p.sog < 102 ? p.sog*.514444 : 0, hdg:okH(p.cog) ?? okH(p.heading), t:ts(p.position_at), name:p.name?.trim(),
+        shipType:p.type, imo:p.imo, callsign:p.callsign, dest:p.destination?.trim(), eta:p.eta, navStat:p.nav_status, draught:p.draught, trueHdg:okH(p.heading) ?? undefined,
+        dims: p.length ? [p.to_bow ?? p.length, p.to_stern ?? 0, p.to_port ?? p.beam, p.to_starboard ?? 0] : undefined}); }
+    seaStream(box);
+  }catch(e){ net.direct.sea = {ok: net.direct.sea?.ok || 0, error: String(e.message || e)}; if (e.status === 429) sea.at = Date.now() + 30000; }
+  finally{ sea.busy = false; }
+}
+function seaStream(box){
+  sea.ws?.close();
+  const ws = sea.ws = new WebSocket('wss://ais.openwaters.io/v1/stream');
+  ws.onopen = () => ws.send(JSON.stringify({type:'subscribe', bbox:[box]}));
+  ws.onmessage = ev => {
+    if (document.hidden || Date.now() - sea.asked > 60000) return ws.close();      // nessuno guarda: si stacca
+    try{ const e = JSON.parse(ev.data), m = e.message || {}; if (e.type !== 'event' || !e.mmsi) return;
+      if (/Position/.test(e.msg_type) && e.lat != null) seaPut(String(e.mmsi), {lat:e.lat, lon:e.lon, spd:m.Sog != null && m.Sog < 102 ? m.Sog*.514444 : undefined, hdg:okH(m.Cog) ?? undefined, navStat:m.NavigationalStatus, trueHdg:okH(m.TrueHeading) ?? undefined, t:ts(e.position_at || e.time)});
+      else if (e.msg_type === 'ShipStaticData' && recs.has(String(e.mmsi))) seaPut(String(e.mmsi), {name:m.Name?.trim(), shipType:m.Type, dest:m.Destination?.trim()});
+    }catch(err){} };
+  ws.onclose = () => { if (sea.ws === ws){ sea.ws = null; if (sea.box) sea.at = Math.min(sea.at, Date.now() - 54e4); } };   // se cade, si richiede la zona entro un minuto
+}

@@ -1,6 +1,6 @@
 // L'app si apre sempre, anche senza rete: pagina e librerie restano sul telefono.
 // I dati in diretta NON passano mai da qui, così non si vede mai un dato vecchio spacciato per nuovo.
-const V = 'mappamondo-2.2.2';
+const V = 'mappamondo-2.4.0';
 const SHELL = ['./', 'index.html', 'app.css', 'app.js', 'net.js', 'config.json', 'manifest.webmanifest', 'data/airports.json',
   'vendor/three.module.min.js', 'vendor/addons/controls/OrbitControls.js', 'vendor/addons/lines/Line2.js', 'vendor/addons/lines/LineGeometry.js',
   'vendor/addons/lines/LineMaterial.js', 'vendor/addons/lines/LineSegments2.js', 'vendor/addons/lines/LineSegmentsGeometry.js',

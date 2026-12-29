@@ -16,10 +16,9 @@ L'app chiede i dati al server; se il server è spento o lento legge le fonti dir
 
 | Dati | Senza server | Con il server |
 |---|---|---|
-| Navi (Baltico, Norvegia), treni di Finlandia, Norvegia, USA e Canada, Boston | ✓ | ✓ |
+| Navi di tutto il mondo (nella zona inquadrata), treni di Finlandia, Norvegia, USA e Canada, Boston | ✓ | ✓ |
 | Satelliti, meteo, fulmini, terremoti, incendi, lanci, palloni sonda | ✓ | ✓ |
 | Aerei, treni italiani, Paesi Bassi, Helsinki | – | ✓ |
-| Navi di tutto il mondo | – | ✓ con chiave aisstream.io |
 
 Il pallino in alto dice come va: verde = tutto in diretta, arancione = senza server, rosso = senza rete.
 
@@ -37,11 +36,10 @@ Serve solo Python 3 e `curl`, già presenti sul Mac: doppio clic su `avvia.comma
 |---|---|
 | `PORT`, `HOST` | porta e indirizzo (8765, 0.0.0.0) |
 | `LITE` | `1` = modalità leggera per il cloud |
-| `DATA_DIR` | cartella per cache e configurazione |
+| `DATA_DIR` | cartella per la cache |
 | `OPENSKY_CLIENT_ID`, `OPENSKY_CLIENT_SECRET` | aerei del mondo ogni 90 s invece di 15 min |
-| `AISSTREAM_API_KEY` | navi di tutto il mondo |
 
-Le chiavi non vanno mai nel repository: nell'app si salvano in `server/config.json`, che git ignora.
+Le chiavi non vanno mai nel repository, solo nelle variabili d'ambiente.
 
 ## Struttura
 
@@ -52,6 +50,6 @@ Ogni modifica su `main` viene controllata e pubblicata in automatico.
 
 ## Fonti
 
-OpenSky, adsb.lol, adsb.fi, adsbdb, hexdb, Virtual Radar Server standing-data, Digitraffic, aisstream.io, Amtraker, Entur, MBTA, OVapi, HSL, ViaggiaTreno, SondeHub, CelesTrak, Launch Library 2, RainViewer, Open-Meteo, NASA GIBS ed EONET, clouds.matteason.co.uk, Blitzortung, NWS/SPC, GDACS, USGS, OurAirports. I dati restano dei rispettivi proprietari e servono per uso personale.
+OpenSky, adsb.lol, adsb.fi, adsbdb, hexdb, Virtual Radar Server standing-data, Digitraffic, [Open Waters AIS](https://openwaters.io/ais/), [AISHub](https://www.aishub.net), Kystverket e BarentsWatch (licenza NLOD), Amtraker, Entur, MBTA, OVapi, HSL, ViaggiaTreno, SondeHub, CelesTrak, Launch Library 2, RainViewer, Open-Meteo, NASA GIBS ed EONET, clouds.matteason.co.uk, Blitzortung, NWS/SPC, GDACS, USGS, OurAirports. I dati restano dei rispettivi proprietari e servono per uso personale e non commerciale.
 
 Librerie incluse: three.js, topojson-client, world-atlas, satellite.js.

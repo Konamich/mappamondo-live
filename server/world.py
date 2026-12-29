@@ -102,7 +102,6 @@ class Lightning:
             time.sleep(10)
 
     def run(self, host):
-        from ground import AISStream
         try:
             ctx = ssl.create_default_context(cafile="/etc/ssl/cert.pem")
         except Exception:
@@ -121,23 +120,24 @@ class Lightning:
         head, buf = buf.split(b"\r\n\r\n", 1)
         if b" 101 " not in head.split(b"\r\n")[0]:
             raise RuntimeError(head.split(b"\r\n")[0].decode())
-        AISStream._send(s, b'{"a":111}', 1)
+        ground.ws_send(s, b'{"a":111}', 1)
         s.settimeout(120)
         self.connected = True
         self.error = None
         print(f"[fulmini] connesso a {host}")
         last_prune = time.time()
         while True:
-            fr = AISStream._parse(buf)
+            fr = ground.ws_parse(buf)
             if not fr:
                 ch = s.recv(65536)
                 if not ch:
                     raise RuntimeError("connessione chiusa")
                 buf += ch
                 continue
-            fin, op, p, buf = fr
+            fin, op, p, used = fr
+            buf = buf[used:]
             if op == 9:
-                AISStream._send(s, p, 10)
+                ground.ws_send(s, p, 10)
                 continue
             if op == 8:
                 raise RuntimeError("chiuso dal server")
