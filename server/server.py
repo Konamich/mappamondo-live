@@ -244,6 +244,11 @@ def cached(key, ttl, fn, stale=600):
         return val
 
 
+STATIC_GZ = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+             ".json": "application/json", ".webmanifest": "application/manifest+json"}
+_gz = {}  # file della pagina già compressi
+
+
 class Handler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 40  # una connessione muta non può tenere occupato il server
@@ -454,6 +459,29 @@ class Handler(SimpleHTTPRequestHandler):
         # dalla cartella web/ si serve tutto tranne i file nascosti e gli elenchi di cartelle
         if any(part.startswith(".") for part in p.split("/")) or (p != "/" and p.endswith("/")):
             return self.send_json({"error": "non disponibile"}, 404)
+        name = os.path.join(WEB, "index.html" if p == "/" else urllib.parse.unquote(p).lstrip("/"))
+        ctype = STATIC_GZ.get(os.path.splitext(name)[1])
+        if ctype and "gzip" in (self.headers.get("Accept-Encoding") or "") and os.path.realpath(name).startswith(os.path.realpath(WEB) + os.sep) and os.path.isfile(name):
+            st = os.stat(name)
+            tag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+            if self.headers.get("If-None-Match") == tag:
+                self.send_response(304)
+                self.send_header("ETag", tag)
+                self.end_headers()
+                return None
+            hit = _gz.get(name)
+            if not hit or hit[0] != tag:
+                with open(name, "rb") as f:
+                    hit = _gz[name] = (tag, gzip.compress(f.read(), 7))
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+            self.send_header("ETag", tag)
+            self.send_header("Content-Length", str(len(hit[1])))
+            self.end_headers()
+            self.wfile.write(hit[1])
+            return None
         return super().do_GET()
 
     def send_img(self, p, q):

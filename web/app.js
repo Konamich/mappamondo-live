@@ -57,8 +57,9 @@ const isPhone = () => innerWidth < 760;
 const isTouch = matchMedia('(pointer: coarse)').matches;
 // su telefono, con la scheda aperta in basso, il centro del globo sale nella parte libera dello schermo
 function updateViewOffset(){
-  if (isPhone() && document.getElementById('detail').classList.contains('show'))
-    camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight*0.25, innerWidth, innerHeight);
+  dirty = true;
+  if (isPhone() && (document.getElementById('detail').classList.contains('show') || document.body.classList.contains('sheet-open')))
+    camera.setViewOffset(innerWidth, innerHeight, 0, innerHeight*0.22, innerWidth, innerHeight);
   else camera.clearViewOffset();
   camera.updateProjectionMatrix();
 }
@@ -101,7 +102,8 @@ function compass(d){ return ['N','NE','E','SE','S','SO','O','NO'][Math.round(((d
 
 // ------------------------------------------------------------------ scena
 const renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:'low-power'});
-let pxRatio = Math.min(devicePixelRatio, innerWidth < 760 ? 1.75 : 2); renderer.setPixelRatio(pxRatio);
+let LITE = false; try{ LITE = sessionStorage.getItem('lite') === '1'; }catch(e){}
+let pxRatio = LITE ? 1 : Math.min(devicePixelRatio, innerWidth < 760 ? 1.75 : 2); renderer.setPixelRatio(pxRatio);
 renderer.setSize(innerWidth, innerHeight);
 $('globe').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -238,6 +240,7 @@ let clockOffset = 0;
 const nowSrc = () => Date.now()/1000 + clockOffset;
 let savedLabels = false; try{ savedLabels = localStorage.getItem('globe-labels') === '1'; }catch(e){}
 const opt = { labels:savedLabels, borders:true, night:true, rotate:false, altColor:false };
+let page = null, firstData = false;
 let selected = null, trail = [], lastVis = 0, dirty = true, detailTouchAt = 0;
 const replay = {active:false, snaps:[], t:0, playing:true, speed:30, last:0};
 const MAX_DR = {air:1500, ship:900, train:90, transit:45, balloon:120};
@@ -581,15 +584,15 @@ function setPlace(q){
   const p = q ? findPlace(q) : null;
   placeF.q = p ? q.trim() : ''; placeF.ver++;
   placeF.label = q ? q.trim().replace(/^./, c => c.toUpperCase()) : '';
-  if (p && isPhone() && selected) select(null);
   if (p && p.lat != null) flyTo(p.lat, p.lon, 1.7);
-  $('placeBox').hidden = !placeF.q;
-  renderPlace(); rebuild();
+  if (placeF.q) openPage('place'); else if (page === 'place') openPage(isPhone() ? null : 'now');
+  if (pageBack === 'place' && !placeF.q) pageBack = null;
+  rebuild();
   if (placeF.q) pollLayer('train').then(() => { renderPlace(); rebuild(); });
   return !!p;
 }
 function renderPlace(){
-  const box = $('placeBox'); if (!box || !placeF.q){ if (box) box.hidden = true; return; }
+  const box = $('placeBox'); if (!placeF.q || page !== 'place') return;
   const rows = {from:[], to:[]};
   for (const o of objs.values()){
     if ((o.kind !== 'air' && o.kind !== 'train') || o.lat == null) continue;
@@ -607,8 +610,7 @@ function renderPlace(){
   else list.sort((a,b) => (b.dep ?? 0) - (a.dep ?? 0));
   const nA = l => l.filter(o=>o.kind==='air').length, nT = l => l.filter(o=>o.kind==='train').length;
   const cnt = l => `${nA(l)} ✈ · ${nT(l)} 🚆`;
-  box.innerHTML = `<div class="plhead"><b>📍 ${esc(placeF.label)}</b><button class="tg" id="plClose" type="button">✕ Togli</button></div>
-    <div class="pltabs">
+  box.innerHTML = `<div class="pltabs">
       <button class="tg ${placeF.mode!=='to'?'on':''}" data-m="from" type="button">Partiti da qui <em>${cnt(rows.from)}</em></button>
       <button class="tg ${placeF.mode==='to'?'on':''}" data-m="to" type="button">Diretti qui <em>${cnt(rows.to)}</em></button>
     </div>
@@ -618,7 +620,6 @@ function renderPlace(){
       <span class="r">${x.state && x.state!=='in volo' ? esc(x.state) : (x.dep ? 'part. '+hm(x.dep) : '')}${x.arr ? ' · arr. '+hm(x.arr) : ''}</span></div>`).join('')}</div>`
       : `<p class="afhint">In questo momento nessun aereo o treno ${placeF.mode==='to' ? 'diretto qui' : 'partito da qui'} è in viaggio.</p>`}
     <p class="afhint">Sul globo restano solo questi mezzi. Aerei: tratta nota per circa metà dei voli, orari stimati. Treni: Italia, USA/Canada e Norvegia.</p>`;
-  $('plClose').onclick = () => { $('q').value = ''; setPlace(''); };
   box.querySelectorAll('.pltabs .tg').forEach(b => b.onclick = () => { placeF.mode = b.dataset.m; placeF.ver++; renderPlace(); rebuild(); });
   box.querySelectorAll('.afitem').forEach(r => r.onclick = () => { const o = objs.get(r.dataset.key);
     if (o){ select(o); flyTo(o.cl ?? o.lat, o.co ?? o.lon, o.kind==='air' ? 1.45 : 1.22); } });
@@ -714,7 +715,7 @@ function rebuild(){
   pgeo.setDrawRange(0, i);
   for (const k of ['position','aDir','aColor','aSel','aShape','aScale','aAlpha']) pgeo.attributes[k].needsUpdate = true;
   let tot = 0; for (const k in counts) if (KINDS[k].vehicle) tot += counts[k].all;
-  $('sTotal').textContent = fmt(tot);
+  $('sTotal').textContent = tot ? fmt(tot) : '…';
   counts.air.live = liveAir;
   updateLayerCounts(); dirty = true;
   if (performance.now() - lastVis > 900) updateSelectedVisuals();
@@ -730,16 +731,17 @@ function buildLayers(){
     const box = document.createElement('div'); box.className = 'layer' + (f.on?'':' off'); box.dataset.k = k;
     const main = Object.values(K.subs)[0][1];
     box.innerHTML = `<div class="lrow"><span class="lic" style="background:${main}22;color:${main}">${K.icon}</span>
-      <span class="lname">${K.name}<small id="n-${k}">${K.note}</small></span><span class="lcount" id="c-${k}">—</span><span class="sw"></span></div>
-      <div class="subs">${Object.entries(K.subs).map(([s,[label,color]])=>
+      <span class="lname">${K.name}<small id="n-${k}">${K.note}</small></span><span class="lcount" id="c-${k}">—</span><span class="sw"></span><button class="more" type="button" aria-label="Dettagli">⌄</button></div>
+      <div class="lmore"><div class="subs">${Object.entries(K.subs).map(([s,[label,color]])=>
         `<button class="chip ${f.subs[s]?'':'off'}" data-s="${s}"><i style="background:${color}"></i>${label} <em id="c-${k}-${s}"></em></button>`).join('')}</div>
-      ${k==='ship' ? `<div class="note" id="aisnote"></div>` : ''}${k==='air' ? airFilterHtml() : ''}`;
+      ${k==='ship' ? `<div class="note" id="aisnote"></div>` : ''}${k==='air' ? airFilterHtml() : ''}</div>`;
+    box.querySelector('.more').onclick = e => { e.stopPropagation(); box.classList.toggle('open'); };
     box.querySelector('.lrow').onclick = () => {
       f.on = !f.on; box.classList.toggle('off', !f.on); saveFilt();
       if (f.on){ if (k==='sat') ensureSats(); else if (EVENT_POLL[k]) EVENT_POLL[k](); else if (k!=='air' && k!=='wx') pollLayer(k); }
       if (!f.on && selected?.kind === k) select(null);
       if (k==='wx' || k==='tornado' || k==='cyclone') applyOverlays();
-      rebuild();
+      syncQuick(); rebuild();
     };
     box.querySelectorAll('.subs .chip').forEach(ch => ch.onclick = () => {
       const s = ch.dataset.s; f.subs[s] = !f.subs[s]; ch.classList.toggle('off', !f.subs[s]); saveFilt();
@@ -866,7 +868,6 @@ renderer.domElement.addEventListener('pointerup', e=>{
   if (!downAt || multi || Math.hypot(e.clientX-downAt[0], e.clientY-downAt[1]) > (touch?12:5) || performance.now()-downAt[2] > 600) return;
   const o = pick(e.clientX, e.clientY, touch?30:16);
   if (o || !touch || !selected) select(o);
-  if (o && isPhone()) setHud(false);
 });
 function tipText(o){
   const K = KINDS[o.kind], sub = K.subs[o.sub]?.[0] || '';
@@ -957,6 +958,8 @@ function computeOrbit(o){
   orbitPts = pts;
 }
 
+let pageBack = null;   // su telefono la scheda prende il posto del pannello; chiudendola il pannello torna
+function openPageSilent(){ page = null; $('sheet').hidden = true; document.body.classList.remove('sheet-open'); document.querySelectorAll('#nav button').forEach(b => b.classList.remove('on')); }
 async function select(p){
   lastVis = 0;
   selected = p; routeInfo = null; extra = null; trail = []; follow = false; routeFor = null; orbitPts = null;
@@ -964,7 +967,7 @@ async function select(p){
   document.body.classList.toggle('detail-open', !!p);
   if (!p){ detail.classList.remove('show'); updateViewOffset(); clearRoute(); pmat.uniforms.uDim.value = 0; rebuild(); return; }
   detail.classList.add('show'); updateViewOffset();
-  if (isPhone() && !$('hud').classList.contains('min')) setHud(false);
+  if (isPhone() && page){ pageBack = page; openPageSilent(); }
   if (p.lat != null) trail.push([p.lat, p.lon, p.alt||0]);
   rebuild();
   const key = p.key;
@@ -1222,7 +1225,7 @@ function renderEvent(p){
 }
 function renderCyclone(p){
   return header(p, p.name, esc(p.country||'In mare aperto'))
-    + `<div class="sec"><div class="sub" style="color:var(--text)">${p.desc||''}</div><div class="grid" style="margin-top:8px">
+    + `<div class="sec"><div class="sub" style="color:var(--text)">${esc(String(p.desc||'').replace(/<[^>]*>/g,' '))}</div><div class="grid" style="margin-top:8px">
       ${cell('Intensità', esc(p.severity))}${cell('Ultimo aggiornamento', esc((p.to||'').replace('T',' ').slice(0,16))+' UTC')}
       ${cell('Inizio', esc((p.from||'').slice(0,10)))}${cell('Posizione', p.lat.toFixed(2)+', '+p.lon.toFixed(2))}</div>
       <div class="sub" style="margin-top:8px">Linea piena: percorso fatto · tratteggio bianco: previsione.</div></div>`
@@ -1310,7 +1313,7 @@ function renderDetail(force){
   const scroll = detailKey === p.key ? detail.scrollTop : 0;
   detail.innerHTML = detailHtml = html; detailKey = p.key;
   detail.scrollTop = scroll;
-  $('xClose').onclick = ()=>select(null);
+  $('xClose').onclick = ()=>{ const b = pageBack; pageBack = null; select(null); if (b && isPhone()) openPage(b); };
   const st = $('xStar'); if (st) st.onclick = () => toggleFav(p);
   const sm = $('bSetMe'); if (sm) sm.onclick = () => locateMe(() => renderDetail(true));
   detail.querySelectorAll('tr[data-key]').forEach(tr => tr.onclick = () => { const o = objs.get(tr.dataset.key); if (o){ select(o); flyTo(o.cl, o.co, 1.35); } });
@@ -1413,7 +1416,7 @@ function ovMesh(r, frag, extraUniforms={}){
 const litFrag = (body) => `uniform sampler2D map; uniform vec3 sun; uniform float useNight; uniform float op; varying vec2 vUv; varying vec3 vN;
   void main(){ vec4 t=texture2D(map,vUv); float k=dot(normalize(vN),sun); float l=mix(1.,.22+.78*smoothstep(-.15,.2,k),useNight); ${body} }`;
 const OV = {
-  nuvole: ovMesh(1.0050, litFrag(`gl_FragColor=vec4(vec3(l), pow(t.a,.75)*op);`)),
+  nuvole: ovMesh(1.0050, litFrag(`gl_FragColor=vec4(vec3(l), pow(t.a,.85)*op*.72);`)),
   precip: ovMesh(1.0038, litFrag(`gl_FragColor=vec4(t.rgb*(.55+.45*l), t.a*op*.85);`)),
   radar:  ovMesh(1.0034, litFrag(`gl_FragColor=vec4(t.rgb, t.a*op*.9);`)),
   temp:   ovMesh(1.0022, litFrag(`gl_FragColor=vec4(t.rgb*(.6+.4*l), op*.5);`)),
@@ -1621,8 +1624,9 @@ function renderFavs(){
   const el = $('favs');
   for (const o of objs.values()) o.fav = false;
   for (const f of favs){ const o = objs.get(f.key); if (o) o.fav = true; }
-  if (!favs.length){ el.innerHTML = ''; return; }
-  el.innerHTML = `<div class="lgroup">★ Preferiti</div><div class="favlist">${favs.map((f,i)=>
+  if (page !== 'fav') return;
+  if (!favs.length){ el.innerHTML = '<p class="afhint">Tocca un aereo, un treno o una nave e poi la stella ★: lo ritrovi qui e ti avviso quando arriva.</p>'; return; }
+  el.innerHTML = `<div class="favlist">${favs.map((f,i)=>
     `<div class="fav" data-i="${i}"><b style="color:${Object.values(KINDS[f.kind].subs)[0][1]}">${KINDS[f.kind].icon}</b>
       <span>${esc(f.name)} <small>${esc(favStatus(f))}</small></span><button data-x="${i}" title="Rimuovi">✕</button></div>`).join('')}</div>`;
   el.querySelectorAll('.fav').forEach(d => d.onclick = async e => {
@@ -1701,7 +1705,7 @@ function replayFrame(){
 $('bReplay').onclick = () => {
   if (replay.snaps.length < 3) return toast('⏪ Sto registrando il traffico da quando hai aperto la pagina: il replay sarà disponibile tra un minuto (tiene fino all\'ultima ora).');
   replay.active = true; replay.t = replay.snaps[0].t; replay.playing = true; replay.last = 0;
-  $('replay').classList.add('show'); $('bReplay').classList.add('on'); document.body.classList.add('replay-on'); if (isPhone()) setHud(false); else if (isTouch) setHud(true);
+  $('replay').classList.add('show'); $('bReplay').classList.add('on'); document.body.classList.add('replay-on'); openPage(null);
   toast(`⏪ Replay dalle ${new Date(replay.t*1000).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'})}: ${replay.snaps.length} istantanee registrate.`);
 };
 $('rPlay').onclick = () => { if (replay.t >= replay.snaps.at(-1).t) replay.t = replay.snaps[0].t; replay.playing = !replay.playing; replay.last = 0; };
@@ -1774,7 +1778,13 @@ $('q').addEventListener('keydown', e=>{
     select(best);
     flyTo(best.cl ?? best.lat, best.co ?? best.lon, best.kind==='sat' ? radiusOf(best)+1.2 : best.kind==='air' ? 1.45 : 1.22);
     e.target.blur();
-  } else { e.target.style.borderColor='#ff6b6b'; setTimeout(()=>e.target.style.borderColor='',900); }
+  } else {   // nessun mezzo con quel nome: forse è un posto qualunque del mondo
+    const box = e.target;
+    fetch('https://geocoding-api.open-meteo.com/v1/search?count=1&language=it&name='+encodeURIComponent(raw), {signal: AbortSignal.timeout?.(8000)}).then(r=>r.json()).then(j => {
+      const g = j.results?.[0]; if (!g) throw 0;
+      box.blur(); flyTo(g.latitude, g.longitude, 1.2); toast(`📍 ${esc(g.name)}${g.country ? ', '+esc(g.country) : ''}`, null, 3500);
+    }).catch(() => { toast(`Non trovo “${esc(raw)}”. Prova con una città, un volo (es. RYR366N) o un treno.`); });
+  }
 });
 document.querySelectorAll('.tg[data-k]').forEach(b=>{ if (b.dataset.k==='labels') b.classList.toggle('on', opt.labels); });
 document.querySelectorAll('.tg[data-k]').forEach(b=>b.addEventListener('click',()=>{
@@ -1787,35 +1797,144 @@ document.querySelectorAll('.tg[data-k]').forEach(b=>b.addEventListener('click',(
   rebuild();
 }));
 addEventListener('keydown', e=>{ if (e.key==='Escape') select(null); });
-function setHud(open){
-  $('hud').classList.toggle('min', !open);
-  $('hudMin').textContent = (isPhone() || isTouch) ? (open ? '✕ Chiudi' : '☰ Strati') : (open ? '–' : '+');
-  document.body.classList.toggle('hud-open', open && isPhone());
-  if (open && isPhone() && selected) select(null);
+// un solo pannello, quattro sezioni (più i risultati della ricerca)
+const TITLES = {now:'Adesso', place:'Risultati', layers:'Strati', fav:'Preferiti', more:'Altro'};
+function openPage(p){
+  page = p; $('sheet').hidden = !p; document.body.classList.toggle('sheet-open', !!p);
+  document.querySelectorAll('#nav button').forEach(b => { const on = b.dataset.p === p; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  document.querySelectorAll('.page').forEach(x => x.hidden = x.id !== 'p-'+p);
+  updateViewOffset();
+  if (!p) return;
+  $('sheetT').textContent = p === 'place' ? '📍 ' + placeF.label : TITLES[p]; $('sbody').scrollTop = 0;
+  if (isPhone() && selected) select(null);
+  if (p === 'now') renderNow(); if (p === 'place') renderPlace(); if (p === 'fav') renderFavs(); if (p === 'more') renderHealth();
 }
-$('hudMin').onclick = () => setHud($('hud').classList.contains('min'));
-$('fab').onclick = () => { setHud(true); $('hud').scrollTop = 0; };
-if (isPhone()) setHud(false);
-$('q').addEventListener('focus', () => { if (isPhone()) setHud(true); });
+document.querySelectorAll('#nav button').forEach(b => b.onclick = () => openPage(page === b.dataset.p ? null : b.dataset.p));
+$('sheetX').onclick = () => page === 'place' ? ($('q').value = '', setPlace('')) : openPage(null);
+$('live').onclick = () => openPage(page === 'more' ? null : 'more');
+
+// strati principali a un tocco
+const QUICK = {air:'✈️', ship:'🚢', train:'🚆', transit:'🚌', sat:'🛰️', wx:'☁️', lightning:'⚡', quake:'🌋', launch:'🚀', airport:'🛫'};
+function buildQuick(){
+  $('quick').innerHTML = Object.entries(QUICK).map(([k,i]) => `<button type="button" data-k="${k}" title="${KINDS[k].name}" aria-label="${KINDS[k].name}">${i}</button>`).join('');
+  document.querySelectorAll('#quick button').forEach(b => b.onclick = () => document.querySelector(`.layer[data-k=${b.dataset.k}] .lrow`).click());
+}
+function syncQuick(){ document.querySelectorAll('#quick button').forEach(b => { const on = filt[b.dataset.k].on; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); }
+buildQuick(); syncQuick();
+
+// ------------------------------------------------------------------ "Adesso": cosa succede nel mondo e sopra di te
+const near = (o, km) => me && hav(me.lat, me.lon, o.cl ?? o.lat, o.co ?? o.lon) < km*1000;
+const kmFrom = o => hav(me.lat, me.lon, o.cl ?? o.lat, o.co ?? o.lon)/1000;
+function digest(){
+  const world = [], mine = [], air = [], trains = [], quakes = [], launches = [], bolts = []; let alerts = 0;
+  for (const o of objs.values()){
+    if (o.lat == null) continue;
+    if (o.kind === 'air') air.push(o); else if (o.kind === 'train') trains.push(o); else if (o.kind === 'quake') quakes.push(o);
+    else if (o.kind === 'launch') launches.push(o); else if (o.kind === 'lightning') bolts.push(o);
+    else if (o.kind === 'cyclone') world.push({i:'🌀', t:o.name, d:o.severity || 'Ciclone attivo', o, p:80});
+    else if (o.kind === 'tornado' && o.sub === 'tornado') alerts++;
+  }
+  const sec = Date.now()/1000;
+  for (const o of air.filter(o => o.sub === 'emergenza').slice(0,3))
+    world.push({i:'🚨', t:`${o.cs || o.reg || o.id.toUpperCase()} segnala un’emergenza`, d:({7700:'Codice 7700: emergenza generale',7600:'Codice 7600: radio guasta',7500:'Codice 7500, spesso impostato per errore'})[o.squawk] || 'Emergenza segnalata', o, p:100});
+  if (alerts) world.push({i:'🌪', t:`${alerts} ${alerts === 1 ? 'allerta' : 'allerte'} tornado`, d:'Negli Stati Uniti', o:[...objs.values()].find(o => o.kind==='tornado' && o.sub==='tornado'), p:95});
+  const big = quakes.sort((a,b) => b.mag - a.mag)[0];
+  if (big) world.push({i:'🌋', t:`Terremoto M${fmt(big.mag,1)}`, d:`${big.place || ''} · ${ago(big.t)}`, o:big, p: big.mag >= 6 ? 90 : 60});
+  const nx = launches.filter(l => l.net > sec - 1800).sort((a,b) => a.net - b.net)[0];
+  if (nx) world.push({i:'🚀', t:nx.mission || nx.name, d: nx.net > sec ? `Decollo tra ${nx.net - sec > 172800 ? Math.round((nx.net-sec)/86400)+' giorni' : dur(nx.net - sec)}` : 'Decollato da poco', o:nx, p: nx.net - sec < 7200 ? 92 : 50});
+  const fast = air.filter(o => !o.ground && o.spd < 400).sort((a,b) => b.spd - a.spd)[0];
+  if (fast) world.push({i:'💨', t:`Il più veloce: ${fast.cs || fast.id.toUpperCase()}`, d:`${fmt(fast.spd*3.6)} km/h${fast.type ? ' · '+fast.type : ''}`, o:fast, p:30});
+  const late = trains.filter(o => o.sub === 'italia' && o.delay > 14).sort((a,b) => b.delay - a.delay);
+  if (late.length) world.push({i:'🚆', t:`${late.length} treni italiani in forte ritardo`, d:`Il peggiore: ${(late[0].name||'').split(' →')[0]}, ${late[0].delay} min`, o:late[0], p:55});
+  if (bolts.length) world.push({i:'⚡', t:`${fmt(bolts.length)} fulmini`, d:'Negli ultimi 15 minuti, nel mondo', o:bolts.at(-1), p:20});
+  if (me){
+    const over = air.filter(o => !o.ground && near(o, 60)).sort((a,b) => kmFrom(a) - kmFrom(b));
+    for (const o of over.slice(0,3)){ const r = routeOf(o); mine.push({i:'✈️', t:`${o.cs || o.reg || o.id.toUpperCase()}${r ? ` · ${r.o.city || r.o.iata} → ${r.d.city || r.d.iata}` : ''}`, d:`A ${fmt(kmFrom(o))} km da te, quota ${fmt(o.alt)} m`, o}); }
+    const zap = bolts.filter(o => near(o, 80)).sort((a,b) => kmFrom(a) - kmFrom(b))[0];
+    if (zap) mine.unshift({i:'⛈', t:`Temporale a ${fmt(kmFrom(zap))} km`, d:`Ultimo fulmine ${ago(zap.t)}`, o:zap});
+    const q = quakes.filter(o => near(o, 300) && o.mag >= 2).sort((a,b) => b.t - a.t)[0];
+    if (q) mine.push({i:'🌋', t:`Scossa M${fmt(q.mag,1)} a ${fmt(kmFrom(q))} km`, d:`${q.place} · ${ago(q.t)}`, o:q});
+    const iss = objs.get('sat:25544');
+    if (iss?.satrec){ const L = computePasses(iss).filter(p => p.end > Date.now()), p = L.find(p => p.vis) || L[0];
+      if (p) mine.push({i:'🛰️', t: p.vis ? 'Stazione spaziale visibile a occhio nudo' : 'Stazione spaziale sopra di te', d:`${new Date(p.start).toLocaleString('it-IT',{weekday:'long', hour:'2-digit', minute:'2-digit'})}, verso ${compass(p.azStart)}`, o:iss}); }
+  }
+  return {mine, world: world.sort((a,b) => b.p - a.p)};
+}
+let nowRows = [];
+function renderNow(){
+  if (page !== 'now') return;
+  const {mine, world} = digest(); nowRows = [...mine, ...world];
+  const row = (r,i) => `<button class="nrow" type="button" data-i="${i}"><i>${r.i}</i><span><b>${esc(r.t)}</b><small>${esc(r.d)}</small></span></button>`;
+  const noAir = !counts.air?.all && net.up === false;
+  $('p-now').innerHTML = `${noAir ? '<p class="warn">Gli aerei passano dal server, che ora non risponde. Riprovo da solo; il resto è in diretta.</p>' : ''}
+    <h3 class="lgroup">Vicino a te</h3>${me ? (mine.map(row).join('') || '<p class="afhint">Niente di rilevante nei dintorni adesso.</p>') : '<button class="tg wide" id="nowMe" type="button">📍 Usa la mia posizione</button><p class="afhint">Ti dico quali aerei hai sopra, i temporali in arrivo e quando passa la Stazione spaziale. La posizione resta sul tuo telefono.</p>'}
+    <h3 class="lgroup">Nel mondo</h3>${world.map((r,i) => row(r, i+mine.length)).join('') || '<p class="afhint">Sto raccogliendo i dati…</p>'}`;
+}
+$('p-now').addEventListener('click', e => {
+  if (e.target.closest('#nowMe')) return locateMe(() => renderNow());
+  const r = nowRows[e.target.closest('.nrow')?.dataset.i]; if (!r?.o) return;
+  select(r.o); flyTo(r.o.cl ?? r.o.lat, r.o.co ?? r.o.lon, r.o.kind==='sat' ? radiusOf(r.o)+1.2 : r.o.kind==='air' ? 1.35 : 1.5);
+});
+setInterval(() => { if (!document.hidden) renderNow(); }, 5000);
+
+// ------------------------------------------------------------------ salute dei dati e installazione
+function ready(){ if (!firstData){ firstData = true; $('loading').style.display = 'none'; } }
+setTimeout(() => { if (!firstData) $('loading').textContent = navigator.onLine === false ? 'Sei senza rete: riparto da solo appena torna.' : 'Le fonti rispondono lentamente, continuo a provare…'; }, 12000);
+function renderLive(){
+  const age = net.lastOk ? (Date.now() - net.lastOk)/1000 : Infinity;
+  const st = navigator.onLine === false || (net.lastOk && age > 60) ? 'off' : net.up === false ? 'part' : net.lastOk ? 'ok' : 'wait';
+  $('live').className = st;
+  $('live').title = {ok:'Tutto in diretta', part:'In diretta dalle fonti, senza server', off:`Senza rete: dati di ${ago(net.lastOk/1000)}`, wait:'Mi collego…'}[st];
+  return st;
+}
+net.listeners.add(() => { renderLive(); if (page === 'more') renderHealth(); });
+setInterval(renderLive, 2000);
+function renderHealth(){
+  if (page !== 'more') return;
+  const st = renderLive();
+  const rows = (status?.sources || []).map(s => { const a = s.ok_at ? Date.now()/1000 - s.ok_at : null, off = /aisstream/.test(s.name) && !status.aisstream_key_set;
+    const c = off ? 'wait' : s.error || a == null || a > 600 ? 'off' : 'ok';
+    return `<div class="hrow"><i class="${c}"></i><span>${esc(s.name)}</span><em>${off ? 'serve la chiave' : s.count != null ? fmt(s.count) : ''}${!off && a != null ? ' · '+ago(s.ok_at) : ''}</em></div>`; }).join('');
+  $('health').innerHTML = `<div class="hrow big"><i class="${st}"></i><span>${esc($('live').title)}</span></div>${rows}`;
+}
+setInterval(renderHealth, 5000);
+$('srvUrl').value = net.server || '';
+try{ $('srvUrl').value = JSON.parse(localStorage.getItem('globe-server')) || ''; }catch(e){}
+$('srvSave').onclick = async () => { const ok = await setServer($('srvUrl').value); toast(ok ? '✓ Server collegato' : 'Quel server non risponde: continuo con le fonti dirette e riprovo da solo.'); wake(); };
+
+let installEvt = null;
+function renderInstall(){
+  const app = matchMedia('(display-mode: standalone)').matches || navigator.standalone, ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  $('install').innerHTML = app ? '' : installEvt ? '<button class="tg wide on" id="bInstall" type="button">⬇ Installa come app</button>'
+    : ios ? '<p class="afhint">Per averla come app: tocca Condividi in Safari, poi <b>Aggiungi alla schermata Home</b>.</p>' : '';
+  if ($('bInstall')) $('bInstall').onclick = async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; renderInstall(); };
+}
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; renderInstall(); });
+renderInstall();
+if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+openPage(isPhone() ? null : 'now');
 
 // ------------------------------------------------------------------ loop
 addEventListener('resize', ()=>{
   camera.aspect=innerWidth/innerHeight; updateViewOffset();
-  renderer.setSize(innerWidth, innerHeight); pmat.uniforms.uAspect.value=camera.aspect;
+  renderer.setSize(innerWidth, innerHeight); pmat.uniforms.uAspect.value=camera.aspect; dirty = true;
   for (const g of [routeGroup, alertGroup]) g.traverse(o => o.material?.resolution?.set(innerWidth, innerHeight));
-  const open = !$('hud').classList.contains('min');
-  $('hudMin').textContent = (isPhone() || isTouch) ? (open ? '✕ Chiudi' : '☰ Strati') : (open ? '–' : '+');
-  document.body.classList.toggle('hud-open', open && isPhone());
 });
-renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault();
-  $('loading').style.display='block'; $('loading').textContent = 'Il telefono ha liberato la memoria grafica: ricarico…'; setTimeout(()=>location.reload(), 1500); });
+// memoria grafica: three.js ricrea tutto da solo; se non succede si ricarica, in versione leggera (al massimo 2 volte ogni 10 minuti)
+const safeReload = why => { let l = []; try{ l = JSON.parse(sessionStorage.getItem('reloads')||'[]').filter(t => Date.now()-t < 6e5); }catch(e){}
+  if (l.length >= 2) return; l.push(Date.now()); try{ sessionStorage.setItem('reloads', JSON.stringify(l)); sessionStorage.setItem('lite', '1'); }catch(e){} console.warn('ricarico:', why); location.reload(); };
+let glLost = 0;
+renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); glLost = Date.now(); setTimeout(() => { if (glLost) safeReload('grafica'); }, 5000); });
+renderer.domElement.addEventListener('webglcontextrestored', () => { glLost = 0; dirty = true; });
 function hudTick(){
+  if (page !== 'more') return;
   const d = new Date();
   $('clock').textContent = d.toLocaleTimeString('it-IT') + ' · UTC ' + d.toISOString().slice(11,19);
-  if (globalMeta.fetched){
+  {
     const ago = Math.round((Date.now()/1000 - globalMeta.fetched)/60);
     const nxt = Math.max(0, Math.round((globalMeta.next - Date.now()/1000)/60));
-    $('src').innerHTML = `<b>Aerei</b>: OpenSky (mondo, agg. ${ago} min fa, prossimo tra ${nxt} min) + adsb.lol/adsb.fi (live) · rotte adsbdb · aerei hexdb.io<br>
+    $('src').innerHTML = `<b>Aerei</b>: OpenSky (mondo${globalMeta.fetched ? `, agg. ${ago} min fa, prossimo tra ${nxt} min` : ''}) + adsb.lol/adsb.fi (live) · rotte adsbdb · aerei hexdb.io<br>
       <b>Navi</b>: Digitraffic (Baltico), Entur, MBTA, HSL, OVapi${status?.aisstream_key_set?', aisstream.io (mondo)':''}<br>
       <b>Treni</b>: ViaggiaTreno (Italia, posizione stimata), VR/Digitraffic, HSL, Amtraker (Amtrak, VIA Rail, Brightline), Entur, MBTA<br>
       <b>Bus/tram/metro</b>: OVapi (Paesi Bassi), HSL (Helsinki), Entur (Norvegia), MBTA (Boston) · <b>Sonde</b>: SondeHub · <b>Satelliti</b>: CelesTrak · <b>Lanci</b>: Launch Library 2<br>
@@ -1825,26 +1944,33 @@ function hudTick(){
   }
 }
 setInterval(hudTick, 1000); hudTick();
-setInterval(rebuild, 250);
-setInterval(updateLabels, 200);
-pollGlobal(); setInterval(pollGlobal, 20000);
+// il ritmo si adatta al telefono: più è lento a disegnare, meno spesso ridisegna
+(function beat(){ let ms = 0; if (!document.hidden){ const t = performance.now(); try{ rebuild(); }catch(e){ console.warn(e); } ms = performance.now() - t; }
+  setTimeout(beat, Math.min(1500, Math.max(isPhone() ? 400 : 250, ms*8))); })();
+setInterval(() => { if (!document.hidden && (opt.labels || lblPool[0].style.display === 'block')) updateLabels(); }, 250);
+every(20000, pollGlobal);
 (()=>{ const c=toLatLon(camera.position); pollRegion(c.lat,c.lon); })();
 for (const ev of ['pointerdown','touchstart','scroll','wheel']) detail.addEventListener(ev, () => detailTouchAt = performance.now(), {passive:true, capture:true});
 setInterval(()=>{ if (selected && performance.now() - detailTouchAt > 2500) renderDetail(); }, 1000);
 
-function animate(){
+// disegna solo quando qualcosa cambia (batteria) e abbassa la risoluzione se il telefono fatica
+const lastCam = new THREE.Vector3(); let frames = 0, slow = 0, lastT = 0, lastFrame = performance.now();
+function animate(now){
   requestAnimationFrame(animate);
+  lastFrame = performance.now();
   const dist = camera.position.length();
   controls.rotateSpeed = Math.max(0.03, Math.min(1, (dist-1)*0.45));
   controls.zoomSpeed = Math.max(0.3, Math.min(1.2, (dist-1)));
-  if (follow && selected && selected.cl != null){
-    const target = xyz(selected.cl, selected.co).normalize().multiplyScalar(dist);
-    camera.position.lerp(target, 0.08);
-  }
+  if (follow && selected && selected.cl != null)
+    camera.position.lerp(xyz(selected.cl, selected.co).normalize().multiplyScalar(dist), 0.08);
   controls.update();
+  const moving = lastCam.distanceToSquared(camera.position) > 1e-12;
+  if (!moving && !dirty && !OV.vento.visible){ lastT = 0; return; }
+  if (lastT && moving){ slow += now - lastT; if (++frames >= 60){ if (slow/frames > 42 && pxRatio > 1){ pxRatio = Math.max(1, pxRatio - .25); renderer.setPixelRatio(pxRatio); } frames = slow = 0; } }
+  lastT = now; lastCam.copy(camera.position); dirty = false;
   windStep();
-  for (const m of meGroup.children) if (m.userData.pulse){ const k = 1 + (performance.now()/900 % 1)*2.2; m.scale.setScalar(k); m.material.opacity = 1 - (k-1)/2.2; }
+  for (const m of meGroup.children) if (m.userData.pulse){ const k = 1 + (performance.now()/1800 % 1)*2.2; m.scale.setScalar(k); m.material.opacity = 1 - (k-1)/2.2; }
   pmat.uniforms.uPx.value = Math.min(24, Math.max(4.5, 9/(dist-0.92))) * renderer.getPixelRatio();
-  renderer.render(scene, camera);
+  try{ renderer.render(scene, camera); }catch(e){ console.warn(e); }
 }
-animate();
+requestAnimationFrame(animate);

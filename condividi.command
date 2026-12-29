@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 
 if ! curl -s -o /dev/null http://localhost:8765/api/status; then
   echo "Avvio il server del mappamondo…"
-  python3 server.py > /tmp/mappamondo-server.log 2>&1 &
+  python3 server/server.py > /tmp/mappamondo-server.log 2>&1 &
   SERVER_PID=$!
   trap 'kill $SERVER_PID 2>/dev/null' EXIT
   until curl -s -o /dev/null http://localhost:8765/api/status; do sleep 1; done

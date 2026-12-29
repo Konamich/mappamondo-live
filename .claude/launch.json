@@ -1,6 +1,13 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "voli", "runtimeExecutable": "python3", "runtimeArgs": ["server.py"], "port": 8765 }
+    {
+      "name": "voli",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "server/server.py"
+      ],
+      "port": 8765
+    }
   ]
 }

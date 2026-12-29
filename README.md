@@ -1,11 +1,53 @@
 # Mappamondo Live
 
-Globo 3D con aerei, navi, treni, mezzi pubblici, satelliti, meteo, fulmini, terremoti e lanci di razzi in tempo reale.
+Globo 3D con aerei, navi, treni, mezzi pubblici, satelliti, meteo, fulmini, terremoti e lanci di razzi in diretta.
+Si installa sul telefono come un'app.
 
-## Avvio (Mac)
+**App: <https://konamich.github.io/mappamondo-live/>**
 
-Serve Python 3, senza altre installazioni: doppio clic su `avvia.command`, poi apri <http://localhost:8765>.
+## Sul telefono
 
-`condividi.command` crea un link pubblico temporaneo; richiede [cloudflared](https://github.com/cloudflare/cloudflared/releases) in `tools/cloudflared`.
+- **iPhone**: apri il link in Safari → Condividi → *Aggiungi alla schermata Home*.
+- **Android**: apri il link in Chrome → *Altro* → *Installa come app*.
 
-La chiave di aisstream.io (navi di tutto il mondo) si inserisce nell'app e resta solo nel file locale `config.json`, escluso dal repository.
+## Come fa a non bloccarsi
+
+L'app chiede i dati al server; se il server è spento o lento legge le fonti direttamente dal telefono e torna al server appena risponde. Ogni richiesta ha un tempo massimo e, se una fonte cade, resta l'ultimo dato buono.
+
+| Dati | Senza server | Con il server |
+|---|---|---|
+| Navi (Baltico, Norvegia), treni di Finlandia, Norvegia, USA e Canada, Boston | ✓ | ✓ |
+| Satelliti, meteo, fulmini, terremoti, incendi, lanci, palloni sonda | ✓ | ✓ |
+| Aerei, treni italiani, Paesi Bassi, Helsinki, navi di tutto il mondo | – | ✓ |
+
+Il pallino in alto dice come va: verde = tutto in diretta, arancione = senza server, rosso = senza rete.
+
+## Server
+
+Serve solo Python 3 e `curl`, già presenti sul Mac: doppio clic su `avvia.command`, poi <http://localhost:8765>. Se si ferma riparte da solo.
+
+`condividi.command` crea un link pubblico temporaneo con [cloudflared](https://github.com/cloudflare/cloudflared/releases) in `tools/cloudflared`. Quel link si può incollare nell'app in *Altro → Indirizzo del server*.
+
+Il `Dockerfile` permette di tenere il server su un servizio cloud.
+
+| Variabile | A cosa serve |
+|---|---|
+| `PORT`, `HOST` | porta e indirizzo (8765, 0.0.0.0) |
+| `DATA_DIR` | cartella per cache e configurazione |
+| `OPENSKY_CLIENT_ID`, `OPENSKY_CLIENT_SECRET` | aerei del mondo ogni 90 s invece di 15 min |
+| `AISSTREAM_API_KEY` | navi di tutto il mondo |
+
+Le chiavi non vanno mai nel repository: nell'app si salvano in `server/config.json`, che git ignora.
+
+## Struttura
+
+- `web/` l'app: `app.js` globo e interfaccia, `net.js` rete e fonti dirette, `sw.js` avvio senza rete
+- `server/` raccolta dei dati: `ground.py`, `extra.py` mezzi; `world.py` meteo ed eventi; `routes.py` tratte dei voli
+
+Ogni modifica su `main` viene controllata e pubblicata in automatico.
+
+## Fonti
+
+OpenSky, adsb.lol, adsb.fi, adsbdb, hexdb, Virtual Radar Server standing-data, Digitraffic, aisstream.io, Amtraker, Entur, MBTA, OVapi, HSL, ViaggiaTreno, SondeHub, CelesTrak, Launch Library 2, RainViewer, Open-Meteo, NASA GIBS ed EONET, clouds.matteason.co.uk, Blitzortung, NWS/SPC, GDACS, USGS, OurAirports. I dati restano dei rispettivi proprietari e servono per uso personale.
+
+Librerie incluse: three.js, topojson-client, world-atlas, satellite.js.

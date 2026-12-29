@@ -229,6 +229,8 @@ const EV = {
 };
 const SAT = /^(stations|visual|gnss|weather|starlink)$/;
 
+const NAMES = {ais:'Navi (Baltico)', fi:'Treni Finlandia', us:'Treni USA e Canada', no:'Norvegia: treni, bus, traghetti', bos:'Boston: bus, metro, treni', sonde:'Palloni sonda',
+  'ev-quakes':'Terremoti', 'ev-eonet':'Incendi e vulcani', 'ev-cyclones':'Cicloni', 'ev-tornado':'Allerte tornado', 'ev-launches':'Lanci di razzi', radar:'Radar pioggia'};
 const DIRECT = [
   [/^\/api\/layer\/(\w+)$/, m => layer(m[1])],
   [/^\/api\/obj\/(.+)$/, m => { const r = recs.get(decodeURIComponent(m[1])); if (!r) throw new Error('non trovato'); return r; }],
@@ -251,7 +253,7 @@ const DIRECT = [
       const r = await http(`https://api.open-meteo.com/v1/forecast?latitude=${c.map(x=>x[0])}&longitude=${c.map(x=>x[1])}&current=temperature_2m,wind_speed_10m,wind_direction_10m,cloud_cover,precipitation,weather_code&wind_speed_unit=ms`, {timeout:30000});
       r.forEach((g,k) => { const w = g.current||{}; p.push([...c[k], w.temperature_2m, w.wind_speed_10m, w.wind_direction_10m, w.cloud_cover, w.precipitation, w.weather_code]); }); }
     return {step, lats, lons, t: Date.now()/1000, p}; })],
-  [/^\/api\/status$/, () => ({direct: true, sources: Object.entries(net.direct).map(([name, s]) => ({name, count: null, ok_at: s.ok/1000|0, error: s.error||null})), aisstream_key_set: false, can_config: false})],
+  [/^\/api\/status$/, () => ({direct: true, sources: Object.entries(net.direct).filter(([k]) => NAMES[k]).map(([k, s]) => ({name: NAMES[k], count: null, ok_at: s.ok/1000|0, error: s.error||null})), aisstream_key_set: false, can_config: false})],
 ];
 
 // immagini: dal server se c'è (tiene la copia), altrimenti dalla fonte
