@@ -1894,7 +1894,7 @@ function renderHealth(){
   const st = renderLive();
   const rows = (status?.sources || []).map(s => { const a = s.ok_at ? Date.now()/1000 - s.ok_at : null, off = /aisstream/.test(s.name) && !status.aisstream_key_set;
     const c = off ? 'wait' : s.error || a == null || a > 600 ? 'off' : 'ok';
-    return `<div class="hrow"><i class="${c}"></i><span>${esc(s.name)}</span><em>${off ? 'serve la chiave' : s.count != null ? fmt(s.count) : ''}${!off && a != null ? ' · '+ago(s.ok_at) : ''}</em></div>`; }).join('');
+    return `<div class="hrow"><i class="${c}"></i><span>${esc(s.name)}</span><em>${off ? 'serve la chiave' : [s.count != null ? fmt(s.count) : '', a != null ? ago(s.ok_at) : 'in attesa'].filter(Boolean).join(' · ')}</em></div>`; }).join('');
   $('health').innerHTML = `<div class="hrow big"><i class="${st}"></i><span>${esc($('live').title)}</span></div>${rows}`;
 }
 setInterval(renderHealth, 5000);
